@@ -414,9 +414,14 @@ async fn create_slo(
 
   let mut tx = state.db.begin().await?;
   if state.plans_active() {
-    let plan = sqlx::query_scalar!("SELECT plan FROM organizations WHERE id = $1 FOR UPDATE", access.org_id)
-      .fetch_one(&mut *tx)
-      .await?;
+    let plan = sqlx::query_scalar!(
+      r#"SELECT coalesce(b.plan, 'free') AS "plan!"
+         FROM organizations o LEFT JOIN organization_billing b ON b.org_id = o.id
+         WHERE o.id = $1 FOR UPDATE OF o"#,
+      access.org_id
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     let max = state.effective_limits(&plan).max_slos;
     let held = sqlx::query_scalar!(r#"SELECT count(*) AS "n!" FROM slos WHERE org_id = $1"#, access.org_id)
       .fetch_one(&mut *tx)

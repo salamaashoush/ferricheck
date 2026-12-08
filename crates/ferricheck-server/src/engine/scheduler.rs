@@ -59,7 +59,7 @@ pub async fn run_scheduler(state: AppState) {
 /// Each job must start within one interval of being queued; one that did
 /// not is about to be recorded as not run and holds up nothing.
 pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
-  let require_verified_owner = state.plans_active() && state.email_enabled();
+  let require_verified_owner = state.quotas.requires_verified_owner();
   let mut tx = state.db.begin().await?;
   let rows = sqlx::query!(
     r#"WITH due AS (
@@ -101,8 +101,8 @@ pub async fn schedule_due(state: &AppState) -> sqlx::Result<i64> {
          -- spend limit is reached, skips browser runs on public locations
          -- until the period ends; its other checks run.
          AND NOT (m.browser AND EXISTS (
-           SELECT 1 FROM organizations o JOIN locations l ON l.id = m.location_id
-           WHERE o.id = m.org_id AND o.browser_blocked_until > now() AND l.org_id IS NULL))
+           SELECT 1 FROM organization_billing b JOIN locations l ON l.id = m.location_id
+           WHERE b.org_id = m.org_id AND b.browser_blocked_until > now() AND l.org_id IS NULL))
          -- On commercial plans with email enabled, require a verified owner
          -- email before scheduling browser jobs on public locations.
          AND NOT ($2 AND m.browser AND EXISTS (

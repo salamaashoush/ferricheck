@@ -127,13 +127,52 @@ pub struct ServerConfig {
         value_parser = clap::value_parser!(u32).range(1..))]
   pub invitation_seconds: u32,
 
+  /// AI provider (`anthropic`, `openai`, or `bedrock`). Unset, inferred
+  /// from whichever provider credentials or custom base URL are configured.
+  #[arg(long, env = "FERRICHECK_AI_PROVIDER")]
+  pub ai_provider: Option<String>,
+
+  /// Generic API key or bearer token for the configured AI provider.
+  #[arg(long, env = "FERRICHECK_AI_API_KEY", hide_env_values = true)]
+  pub ai_api_key: Option<String>,
+
   #[arg(long, env = "ANTHROPIC_API_KEY", hide_env_values = true)]
   pub anthropic_api_key: Option<String>,
+
+  /// API key for `OpenAI` or an `OpenAI`-compatible server AI provider.
+  #[arg(long, env = "OPENAI_API_KEY", hide_env_values = true)]
+  pub openai_api_key: Option<String>,
+
+  /// AWS region for Amazon Bedrock AI (`us-east-1` unless set). Decoupled
+  /// from S3 storage's `AWS_*` environment variables.
+  #[arg(long, env = "FERRICHECK_BEDROCK_REGION")]
+  pub bedrock_region: Option<String>,
+
+  /// AWS IAM access key ID for Amazon Bedrock `SigV4` signing.
+  #[arg(long, env = "FERRICHECK_BEDROCK_ACCESS_KEY_ID", hide_env_values = true)]
+  pub bedrock_access_key_id: Option<String>,
+
+  /// AWS IAM secret access key for Amazon Bedrock `SigV4` signing.
+  #[arg(long, env = "FERRICHECK_BEDROCK_SECRET_ACCESS_KEY", hide_env_values = true)]
+  pub bedrock_secret_access_key: Option<String>,
+
+  /// Optional AWS STS session token for Amazon Bedrock `SigV4` signing.
+  #[arg(long, env = "FERRICHECK_BEDROCK_SESSION_TOKEN", hide_env_values = true)]
+  pub bedrock_session_token: Option<String>,
+
+  /// Amazon Bedrock API bearer token.
+  #[arg(long, env = "AWS_BEARER_TOKEN_BEDROCK", hide_env_values = true)]
+  pub bedrock_bearer_token: Option<String>,
 
   #[arg(long, env = "FERRICHECK_AI_MODEL", default_value = "claude-sonnet-5-5")]
   pub ai_model: String,
 
-  /// The Messages API's base URL (a proxy or gateway in front of it).
+  /// Custom base URL for the configured AI provider (such as a local Ollama,
+  /// vLLM, or `LiteLLM` proxy). Takes precedence over `FERRICHECK_AI_URL`.
+  #[arg(long, env = "FERRICHECK_AI_BASE_URL")]
+  pub ai_base_url: Option<String>,
+
+  /// Legacy alias for the Messages API base URL (prefer `FERRICHECK_AI_BASE_URL`).
   #[arg(long, env = "FERRICHECK_AI_URL", default_value = "https://api.anthropic.com")]
   pub ai_url: url::Url,
 
@@ -173,16 +212,11 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_VENDOR_TEST_BASE", hide = true)]
   pub vendor_test_base: Option<url::Url>,
 
-  /// Enforce commercial plan tiers and quotas (`true`/`false` or `on`/`off`).
-  /// Unset, defaults to `true` only when compiled with the `cloud` feature
-  /// and `STRIPE_SECRET_KEY` is configured; otherwise `false` so self-hosted
-  /// installs run unrestricted with no paywalls.
-  #[arg(
-    long = "plans-enabled",
-    env = "FERRICHECK_PLANS_ENABLED",
-    value_parser = parse_toggle
-  )]
-  pub plans_enabled: Option<bool>,
+  /// Deployment edition: `self-hosted` (default: unrestricted, zero paywalls,
+  /// billing routes and background loops disabled) or `cloud` (commercial
+  /// `SaaS` plan tiers, quotas, and optional Stripe billing).
+  #[arg(long, env = "FERRICHECK_EDITION", value_enum, default_value_t = Edition::SelfHosted)]
+  pub edition: Edition,
 
   /// Initial administrator email for headless zero-SMTP bootstrap. Created as
   /// a verified staff account at startup if no account with this address
@@ -261,6 +295,10 @@ pub struct ServerConfig {
   /// remain denied unless `FERRICHECK_EGRESS_ALLOW_METADATA=true`.
   #[arg(long, env = "FERRICHECK_ALLOW_PRIVATE_EGRESS", default_value_t = false)]
   pub allow_private_egress: bool,
+
+  /// Granular SSRF egress allow/deny overrides.
+  #[command(flatten)]
+  pub egress: EgressConfig,
 
   /// The nameserver (`address` or `address:port`) asked for the TXT records
   /// that prove an organization owns an email domain. The system resolver
@@ -529,14 +567,6 @@ fn runner_version(text: &str) -> Result<String, String> {
   }
 }
 
-fn parse_toggle(text: &str) -> Result<bool, String> {
-  match text.trim().to_ascii_lowercase().as_str() {
-    "on" | "true" | "1" | "yes" => Ok(true),
-    "off" | "false" | "0" | "no" => Ok(false),
-    other => Err(format!("{other:?} is not a valid toggle: expected on or off")),
-  }
-}
-
 fn parse_egress_cidr(text: &str) -> Result<crate::egress::IpNet, String> {
   text.parse()
 }
@@ -553,6 +583,45 @@ fn parse_egress_host(text: &str) -> Result<String, String> {
     return Err(format!("{text:?} is not a valid hostname or *.suffix pattern"));
   }
   Ok(normalized)
+}
+
+/// Deployment edition: unrestricted self-hosted (default) or commercial cloud.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[value(rename_all = "kebab-case")]
+pub enum Edition {
+  #[default]
+  SelfHosted,
+  Cloud,
+}
+
+impl Edition {
+  #[must_use]
+  pub const fn is_cloud(self) -> bool {
+    matches!(self, Self::Cloud)
+  }
+
+  #[must_use]
+  pub const fn is_self_hosted(self) -> bool {
+    matches!(self, Self::SelfHosted)
+  }
+
+  /// Wire value returned by `GET /api/v1/meta`.
+  #[must_use]
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::SelfHosted => "self_hosted",
+      Self::Cloud => "cloud",
+    }
+  }
+
+  /// CLI / env value (`self-hosted` or `cloud`).
+  #[must_use]
+  pub const fn cli_str(self) -> &'static str {
+    match self {
+      Self::SelfHosted => "self-hosted",
+      Self::Cloud => "cloud",
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -575,24 +644,88 @@ pub enum Role {
 }
 
 impl ServerConfig {
-  /// Whether commercial plan limits are enforced on this server.
-  ///
-  /// Always `false` when built without the `cloud` feature. Otherwise honors
-  /// an explicit `FERRICHECK_PLANS_ENABLED` override, and when unset defaults
-  /// to `true` only when `STRIPE_SECRET_KEY` is configured (so live `SaaS`
-  /// works with zero config changes and every self-hosted install runs
-  /// unrestricted by default).
+  /// Whether commercial plan limits are enforced on this server (`FERRICHECK_EDITION=cloud`).
   #[must_use]
-  pub fn plans_active(&self) -> bool {
-    if !cfg!(feature = "cloud") {
-      return false;
+  pub const fn plans_active(&self) -> bool {
+    self.edition.is_cloud()
+  }
+
+  /// Effective outbound SSRF egress policy combining `allow_private_egress`
+  /// with granular CIDR/host/metadata overrides.
+  #[must_use]
+  pub fn egress_policy(&self) -> crate::egress::EgressPolicy {
+    self.egress.policy(self.allow_private_egress)
+  }
+
+  /// Validates that `FERRICHECK_EDITION` and `STRIPE_*` billing configuration
+  /// are coherent, failing fast at startup to prevent accidental billing or
+  /// half-configured Stripe plans.
+  pub fn validate_edition(&self) -> anyhow::Result<()> {
+    let set = |opt: &Option<String>| opt.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let stripe_vars: Vec<&str> = [
+      ("STRIPE_SECRET_KEY", set(&self.stripe_secret_key)),
+      ("STRIPE_WEBHOOK_SECRET", set(&self.stripe_webhook_secret)),
+      ("STRIPE_PRO_PRICE", set(&self.stripe_pro_price)),
+      ("STRIPE_PRO_USAGE_PRICE", set(&self.stripe_pro_usage_price)),
+      ("STRIPE_TEAM_PRICE", set(&self.stripe_team_price)),
+      ("STRIPE_TEAM_USAGE_PRICE", set(&self.stripe_team_usage_price)),
+      ("STRIPE_AGENT_PRICE", set(&self.stripe_agent_price)),
+    ]
+    .into_iter()
+    .filter_map(|(name, is_set)| is_set.then_some(name))
+    .collect();
+
+    if self.edition.is_self_hosted() {
+      anyhow::ensure!(
+        stripe_vars.is_empty(),
+        "FERRICHECK_EDITION=self-hosted refuses to start with Stripe billing variables set ({}); \
+         unset them for self-hosted mode or set FERRICHECK_EDITION=cloud",
+        stripe_vars.join(", ")
+      );
+      return Ok(());
     }
-    self.plans_enabled.unwrap_or_else(|| {
-      self
-        .stripe_secret_key
-        .as_deref()
-        .is_some_and(|key| !key.trim().is_empty())
-    })
+
+    // Edition::Cloud: zero Stripe vars is allowed (unmetered cloud mode for staging/tests).
+    if stripe_vars.is_empty() {
+      return Ok(());
+    }
+
+    let mut missing = Vec::new();
+    if !set(&self.stripe_secret_key) {
+      missing.push("STRIPE_SECRET_KEY");
+    }
+    if !set(&self.stripe_webhook_secret) {
+      missing.push("STRIPE_WEBHOOK_SECRET");
+    }
+    let has_pro_base = set(&self.stripe_pro_price);
+    let has_pro_usage = set(&self.stripe_pro_usage_price);
+    let has_team_base = set(&self.stripe_team_price);
+    let has_team_usage = set(&self.stripe_team_usage_price);
+    if has_pro_base != has_pro_usage {
+      missing.push(if has_pro_base {
+        "STRIPE_PRO_USAGE_PRICE"
+      } else {
+        "STRIPE_PRO_PRICE"
+      });
+    }
+    if has_team_base != has_team_usage {
+      missing.push(if has_team_base {
+        "STRIPE_TEAM_USAGE_PRICE"
+      } else {
+        "STRIPE_TEAM_PRICE"
+      });
+    }
+    let has_complete_plan = (has_pro_base && has_pro_usage) || (has_team_base && has_team_usage);
+    if !has_complete_plan && missing.is_empty() {
+      missing.push("STRIPE_PRO_PRICE + STRIPE_PRO_USAGE_PRICE (or STRIPE_TEAM_PRICE + STRIPE_TEAM_USAGE_PRICE)");
+    }
+    anyhow::ensure!(
+      missing.is_empty() && has_complete_plan,
+      "FERRICHECK_EDITION=cloud has incomplete Stripe billing configuration (set: {}; missing: {})",
+      stripe_vars.join(", "),
+      missing.join(", ")
+    );
+    Ok(())
   }
 
   /// Days every run's full row is kept, never past the retention.
@@ -674,7 +807,7 @@ mod public_location_tests {
   }
 
   #[test]
-  fn plans_active_auto_detects_self_hosted_vs_cloud() {
+  fn edition_defaults_to_self_hosted_and_validates_stripe_config() {
     use clap::Parser;
 
     #[derive(Parser)]
@@ -695,21 +828,52 @@ mod public_location_tests {
       Wrapper::try_parse_from(args).unwrap().server
     };
 
-    // Self-hosted default: no Stripe key and no override -> plans disabled.
+    // Default: self-hosted, plans disabled, validates cleanly with no Stripe vars.
     let self_hosted = parse(&[]);
-    assert_eq!(self_hosted.plans_enabled, None);
+    assert_eq!(self_hosted.edition, super::Edition::SelfHosted);
     assert!(!self_hosted.plans_active());
+    assert!(self_hosted.validate_edition().is_ok());
 
-    // Live SaaS auto-detect: Stripe key set -> plans active when `cloud` feature compiled.
-    let saas = parse(&["--stripe-secret-key", "sk_live_example"]);
-    assert_eq!(saas.plans_active(), cfg!(feature = "cloud"));
+    // Self-hosted with ANY Stripe billing variable fails fast.
+    let self_hosted_with_stripe = parse(&["--stripe-secret-key", "sk_live_example"]);
+    assert!(self_hosted_with_stripe.validate_edition().is_err());
+    let self_hosted_with_price = parse(&["--stripe-pro-price", "price_pro"]);
+    assert!(self_hosted_with_price.validate_edition().is_err());
 
-    // Explicit override off wins even when Stripe key is set.
-    let forced_off = parse(&["--stripe-secret-key", "sk_live_example", "--plans-enabled", "off"]);
-    assert!(!forced_off.plans_active());
+    // Cloud with zero Stripe vars is valid (unmetered cloud / staging / tests).
+    let cloud_unmetered = parse(&["--edition", "cloud"]);
+    assert_eq!(cloud_unmetered.edition, super::Edition::Cloud);
+    assert!(cloud_unmetered.plans_active());
+    assert!(cloud_unmetered.validate_edition().is_ok());
 
-    // Explicit override on activates plans when compiled with `cloud`, stays off otherwise.
-    let forced_on = parse(&["--plans-enabled", "on"]);
-    assert_eq!(forced_on.plans_active(), cfg!(feature = "cloud"));
+    // Cloud with partial Stripe config fails fast.
+    let cloud_partial = parse(&["--edition", "cloud", "--stripe-secret-key", "sk_live_example"]);
+    assert!(cloud_partial.validate_edition().is_err());
+    let cloud_half_plan = parse(&[
+      "--edition",
+      "cloud",
+      "--stripe-secret-key",
+      "sk_live_example",
+      "--stripe-webhook-secret",
+      "whsec_test",
+      "--stripe-pro-price",
+      "price_pro",
+    ]);
+    assert!(cloud_half_plan.validate_edition().is_err());
+
+    // Cloud with complete Stripe config succeeds.
+    let cloud_full = parse(&[
+      "--edition",
+      "cloud",
+      "--stripe-secret-key",
+      "sk_live_example",
+      "--stripe-webhook-secret",
+      "whsec_test",
+      "--stripe-pro-price",
+      "price_pro",
+      "--stripe-pro-usage-price",
+      "price_pro_usage",
+    ]);
+    assert!(cloud_full.validate_edition().is_ok());
   }
 }

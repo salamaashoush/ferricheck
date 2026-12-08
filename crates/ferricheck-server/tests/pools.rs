@@ -421,7 +421,9 @@ async fn the_meter_bills_the_delivery_that_ran_and_never_the_platforms_retries(p
   assert_eq!(metered.body["publicWorkerSeconds"], worker_ms / 1000);
   assert_eq!(
     metered.body["maxSessions"],
-    ferricheck_server::plans::Plan::Free.limits().max_sessions
+    ferricheck_server::cloud::QuotaPolicy::cloud(90)
+      .limits("free")
+      .max_sessions
   );
   assert_eq!(metered.body["pools"][0]["slug"], "eu-west");
 }

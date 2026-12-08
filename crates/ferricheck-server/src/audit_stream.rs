@@ -50,7 +50,6 @@ use object_store::{ClientOptions, ObjectStore, ObjectStoreExt, PutMode, PutOptio
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
-use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::crypto::Purpose;
@@ -257,10 +256,8 @@ pub async fn run_delivery(state: AppState) {
 /// Takes the lease of every destination with work due, up to [`LEASES`], and
 /// delivers for each. Answers how many it took.
 pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
-  // Static parameterized runtime query so `SQLX_OFFLINE=true` stays valid
-  // after expanding streaming delivery to all non-S3 SIEM destinations.
-  let taken = sqlx::query(
-    r"UPDATE audit_destinations d SET leased_until = now() + interval '5 minutes'
+  let taken = sqlx::query!(
+    "UPDATE audit_destinations d SET leased_until = now() + interval '5 minutes'
        WHERE d.id IN (
          SELECT d.id FROM audit_destinations d JOIN organizations o ON o.id = d.org_id
          WHERE d.enabled AND d.deleted_at IS NULL AND d.next_attempt_at <= now() AND (d.leased_until IS NULL OR d.leased_until < now())
@@ -272,28 +269,19 @@ pub async fn deliver_due(state: &AppState) -> anyhow::Result<usize> {
          ORDER BY d.next_attempt_at
          FOR NO KEY UPDATE OF d SKIP LOCKED LIMIT $2)
        RETURNING d.id, d.org_id, d.config, d.secret",
+    GRACE_MINUTES,
+    LEASES,
   )
-  .bind(GRACE_MINUTES)
-  .bind(LEASES)
   .fetch_all(&state.db)
   .await?;
-  let mut rows = Vec::with_capacity(taken.len());
-  for row in taken {
-    rows.push((
-      row.try_get::<Uuid, _>("id")?,
-      row.try_get::<Uuid, _>("org_id")?,
-      row.try_get::<Value, _>("config")?,
-      row.try_get::<Vec<u8>, _>("secret")?,
-    ));
-  }
-  let count = rows.len();
-  let runs = rows.into_iter().map(|(id, org_id, config, secret)| async move {
-    let outcome = match Destination::load(state, id, org_id, config, &secret).await {
+  let count = taken.len();
+  let runs = taken.into_iter().map(|row| async move {
+    let outcome = match Destination::load(state, row.id, row.org_id, row.config, &row.secret).await {
       Ok(destination) => deliver(state, &destination).await,
       Err(error) => Err(error),
     };
-    if let Err(error) = settle(state, id, outcome).await {
-      tracing::warn!(%error, destination = %id, "recording an audit delivery failed");
+    if let Err(error) = settle(state, row.id, outcome).await {
+      tracing::warn!(%error, destination = %row.id, "recording an audit delivery failed");
     }
   });
   futures::future::join_all(runs).await;
@@ -1262,11 +1250,9 @@ pub async fn test(state: &AppState, destination: &Destination, entry: &Value) ->
 /// recorded as a gap, audited, and told to the organization's owners.
 /// Answers how many it paused.
 pub async fn pause_stuck(state: &AppState) -> anyhow::Result<usize> {
-  // Static parameterized runtime query so `SQLX_OFFLINE=true` stays valid
-  // after counting all non-S3 SIEM destinations as streaming.
-  let stuck = sqlx::query(
-    r"SELECT d.id, CASE WHEN d.failing_since < now() - make_interval(hours => $1) THEN 'failing'
-                         ELSE 'over_cap' END AS reason
+  let stuck = sqlx::query!(
+    r#"SELECT d.id, CASE WHEN d.failing_since < now() - make_interval(hours => $1) THEN 'failing'
+                         ELSE 'over_cap' END AS "reason!"
        FROM audit_destinations d
        WHERE d.enabled AND d.deleted_at IS NULL
          AND (d.failing_since < now() - make_interval(hours => $1)
@@ -1274,18 +1260,16 @@ pub async fn pause_stuck(state: &AppState) -> anyhow::Result<usize> {
                     AND (d.dropped_through IS NULL OR x.entry_id > d.dropped_through)
                     AND (d.kind <> 's3' OR x.hour <= now() - make_interval(hours => 1, mins => $3))
                     LIMIT $2::bigint + 1) waiting)
-                  > $2::bigint)",
+                  > $2::bigint)"#,
+    FAILING_HOURS,
+    MAX_WAITING,
+    GRACE_MINUTES,
   )
-  .bind(FAILING_HOURS)
-  .bind(MAX_WAITING)
-  .bind(GRACE_MINUTES)
   .fetch_all(&state.db)
   .await?;
   let mut paused = 0;
   for row in stuck {
-    let id: Uuid = row.try_get("id")?;
-    let reason: String = row.try_get("reason")?;
-    if pause(state, id, &reason).await? {
+    if pause(state, row.id, &row.reason).await? {
       paused += 1;
     }
   }

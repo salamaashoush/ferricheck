@@ -828,7 +828,7 @@ async fn new_run(
     ferricheck_core::JobKind::Suite,
   )
   .await?;
-  crate::billing::meter::admit_browser(state, access.org_id, location).await?;
+  state.billing.admit_browser(state, access.org_id, location).await?;
   if !crate::api::blobs::touch_manifest(state, access.org_id, access.project_id, &settings.manifest).await? {
     return Err(ApiError::invalid("manifest", "upload the manifest first"));
   }
@@ -1280,8 +1280,7 @@ async fn suite_runs(
   let limit = cursor.limit();
   let browser = filter.browser.as_deref().map(str::trim).filter(|s| !s.is_empty());
   let build_id = filter.build_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let ids = sqlx::query_scalar::<_, Uuid>(
+  let ids = sqlx::query_scalar!(
     "SELECT r.id FROM suite_runs r JOIN projects p ON p.id = r.project_id
      WHERE ($6::uuid IS NULL OR p.org_id = $6) AND p.deleted_at IS NULL
        AND ($1::uuid[] IS NULL OR r.project_id = ANY($1)) AND r.id < $2
@@ -1291,18 +1290,18 @@ async fn suite_runs(
        AND ($10::text IS NULL OR r.browser = $10)
        AND ($11::text IS NULL OR r.build_id = $11)
      ORDER BY r.id DESC LIMIT $5",
+    within.projects(),
+    cursor.before(),
+    prefix(filter.branch.as_deref()),
+    filter.status.as_deref().filter(|s| !s.is_empty()),
+    limit + 1,
+    within.org(),
+    filter.suite,
+    prefix(filter.commit.as_deref()),
+    filter.trigger.as_deref().filter(|s| !s.is_empty()),
+    browser,
+    build_id,
   )
-  .bind(within.projects())
-  .bind(cursor.before())
-  .bind(prefix(filter.branch.as_deref()))
-  .bind(filter.status.as_deref().filter(|s| !s.is_empty()))
-  .bind(limit + 1)
-  .bind(within.org())
-  .bind(filter.suite)
-  .bind(prefix(filter.commit.as_deref()))
-  .bind(filter.trigger.as_deref().filter(|s| !s.is_empty()))
-  .bind(browser)
-  .bind(build_id)
   .fetch_all(&state.db)
   .await?;
   let summaries = summaries(state, access, within, &ids).await?;
@@ -1885,14 +1884,15 @@ async fn load_run_tests(state: &AppState, id: Uuid, with_baseline: bool) -> ApiR
   )
   .fetch_all(&state.db)
   .await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let attempts = sqlx::query_as::<_, SuiteAttemptQueryRow>(
-    "SELECT r.id, r.test_id, u.ordinal, r.location_id, r.delivery, r.attempt, r.final, r.status, r.duration_ms,
+  let attempts = sqlx::query_as!(
+    SuiteAttemptQueryRow,
+    "SELECT r.id, r.test_id, u.ordinal, r.location_id, r.delivery, r.attempt,
+            r.final AS is_final, r.status, r.duration_ms,
             r.started_at, r.worker_index, r.error, r.artifacts, r.runner_name
      FROM test_results r JOIN suite_units u ON u.id = r.suite_unit_id
      WHERE r.suite_run_id = $1 ORDER BY r.delivery, r.attempt, r.seq",
+    id,
   )
-  .bind(id)
   .fetch_all(&state.db)
   .await?
   .into_iter()
@@ -1943,13 +1943,13 @@ async fn load_run_tests(state: &AppState, id: Uuid, with_baseline: bool) -> ApiR
     ),
     None => None,
   };
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let mut triages: HashMap<Uuid, TestTriage> = sqlx::query_as::<_, TriageRow>(
+  let mut triages: HashMap<Uuid, TestTriage> = sqlx::query_as!(
+    TriageRow,
     "SELECT test_id, category, issue_url, note, updated_by_name, updated_at
      FROM suite_test_triage
      WHERE suite_run_id = $1",
+    id,
   )
-  .bind(id)
   .fetch_all(&state.db)
   .await?
   .into_iter()
@@ -2084,13 +2084,14 @@ pub struct TriageResponse {
 }
 
 async fn suite_run_for_triage(state: &AppState, access: &ProjectAccess, run_id: Uuid) -> ApiResult<Uuid> {
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  sqlx::query_scalar::<_, Uuid>("SELECT suite_id FROM suite_runs WHERE id = $1 AND project_id = $2")
-    .bind(run_id)
-    .bind(access.project_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::NotFound("suite run"))
+  sqlx::query_scalar!(
+    "SELECT suite_id FROM suite_runs WHERE id = $1 AND project_id = $2",
+    run_id,
+    access.project_id,
+  )
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("suite run"))
 }
 
 async fn apply_single_triage(
@@ -2103,12 +2104,13 @@ async fn apply_single_triage(
   note: Option<&str>,
 ) -> ApiResult<Option<TestTriage>> {
   if category.is_none() && issue_url.is_none() && note.is_none() {
-    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-    sqlx::query("DELETE FROM suite_test_triage WHERE suite_run_id = $1 AND test_id = $2")
-      .bind(run_id)
-      .bind(test_id)
-      .execute(&mut *tx)
-      .await?;
+    sqlx::query!(
+      "DELETE FROM suite_test_triage WHERE suite_run_id = $1 AND test_id = $2",
+      run_id,
+      test_id,
+    )
+    .execute(&mut *tx)
+    .await?;
     audit::record(
       &mut *tx,
       access,
@@ -2120,8 +2122,8 @@ async fn apply_single_triage(
     return Ok(None);
   }
   let category_str = category.map(TriageCategory::as_str);
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let row = sqlx::query_as::<_, TriageRow>(
+  let row = sqlx::query_as!(
+    TriageRow,
     "INSERT INTO suite_test_triage
        (suite_run_id, test_id, org_id, category, issue_url, note, updated_by, api_key_id, updated_by_name, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
@@ -2137,15 +2139,15 @@ async fn apply_single_triage(
            updated_by_name = EXCLUDED.updated_by_name,
            updated_at = now()
      RETURNING test_id, category, issue_url, note, updated_by_name, updated_at",
+    run_id,
+    test_id,
+    access.org_id,
+    category_str,
+    issue_url,
+    note,
+    access.actor.user_id(),
+    access.actor.key_id(),
   )
-  .bind(run_id)
-  .bind(test_id)
-  .bind(access.org_id)
-  .bind(category_str)
-  .bind(issue_url)
-  .bind(note)
-  .bind(access.actor.user_id())
-  .bind(access.actor.key_id())
   .fetch_one(&mut *tx)
   .await?;
   audit::record(
@@ -2185,17 +2187,16 @@ async fn upsert_test_triage(
   let issue_url = validate_issue_url(input.issue_url)?;
   let note = optional_text("note", input.note, 1000)?;
   let suite_id = suite_run_for_triage(&state, &access, run_id).await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let in_run = sqlx::query_scalar::<_, bool>(
-    "SELECT EXISTS (
-       SELECT 1 FROM suite_units u
-       JOIN tests t ON t.id = $2
-       WHERE u.suite_run_id = $1 AND $2 = ANY(u.tests) AND t.project_id = $3
-     )",
+  let in_run = sqlx::query_scalar!(
+    r#"SELECT EXISTS (
+         SELECT 1 FROM suite_units u
+         JOIN tests t ON t.id = $2
+         WHERE u.suite_run_id = $1 AND $2 = ANY(u.tests) AND t.project_id = $3
+       ) AS "exists!""#,
+    run_id,
+    test_id,
+    access.project_id,
   )
-  .bind(run_id)
-  .bind(test_id)
-  .bind(access.project_id)
   .fetch_one(&state.db)
   .await?;
   if !in_run {
@@ -2248,8 +2249,7 @@ async fn apply_bulk_triage(
 ) -> ApiResult<u64> {
   if let Some(category) = category {
     let category_str = category.as_str();
-    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-    let updated = sqlx::query(
+    let updated = sqlx::query!(
       "INSERT INTO suite_test_triage
          (suite_run_id, test_id, org_id, category, updated_by, api_key_id, updated_by_name, updated_at)
        SELECT $1, test_id, $3, $4, $5, $6,
@@ -2263,13 +2263,13 @@ async fn apply_bulk_triage(
              api_key_id = EXCLUDED.api_key_id,
              updated_by_name = EXCLUDED.updated_by_name,
              updated_at = now()",
+      run_id,
+      test_ids,
+      access.org_id,
+      category_str,
+      access.actor.user_id(),
+      access.actor.key_id(),
     )
-    .bind(run_id)
-    .bind(test_ids)
-    .bind(access.org_id)
-    .bind(category_str)
-    .bind(access.actor.user_id())
-    .bind(access.actor.key_id())
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -2277,19 +2277,17 @@ async fn apply_bulk_triage(
   }
   // Delete rows that have no issue_url or note first so the remaining UPDATE
   // never violates the non-empty CHECK constraint.
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let deleted = sqlx::query(
+  let deleted = sqlx::query!(
     "DELETE FROM suite_test_triage
      WHERE suite_run_id = $1 AND test_id = ANY($2)
        AND issue_url IS NULL AND note IS NULL",
+    run_id,
+    test_ids,
   )
-  .bind(run_id)
-  .bind(test_ids)
   .execute(&mut *tx)
   .await?
   .rows_affected();
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let cleared = sqlx::query(
+  let cleared = sqlx::query!(
     "UPDATE suite_test_triage
      SET category = NULL,
          updated_by = $3,
@@ -2299,11 +2297,11 @@ async fn apply_bulk_triage(
          updated_at = now()
      WHERE suite_run_id = $1 AND test_id = ANY($2)
        AND (issue_url IS NOT NULL OR note IS NOT NULL)",
+    run_id,
+    test_ids,
+    access.actor.user_id(),
+    access.actor.key_id(),
   )
-  .bind(run_id)
-  .bind(test_ids)
-  .bind(access.actor.user_id())
-  .bind(access.actor.key_id())
   .execute(&mut *tx)
   .await?
   .rows_affected();
@@ -2330,16 +2328,15 @@ async fn bulk_triage_tests(
   let test_ids = dedup_test_ids(input.test_ids, MAX_BULK_TEST_IDS)?;
   let suite_id = suite_run_for_triage(&state, &access, run_id).await?;
   let mut tx = state.db.begin().await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let owned = sqlx::query_scalar::<_, i64>(
-    "SELECT count(DISTINCT t.id)
-     FROM suite_units u
-     JOIN tests t ON t.id = ANY(u.tests)
-     WHERE u.suite_run_id = $1 AND t.id = ANY($2) AND t.project_id = $3",
+  let owned = sqlx::query_scalar!(
+    r#"SELECT count(DISTINCT t.id) AS "count!"
+       FROM suite_units u
+       JOIN tests t ON t.id = ANY(u.tests)
+       WHERE u.suite_run_id = $1 AND t.id = ANY($2) AND t.project_id = $3"#,
+    run_id,
+    &test_ids,
+    access.project_id,
   )
-  .bind(run_id)
-  .bind(&test_ids)
-  .bind(access.project_id)
   .fetch_one(&mut *tx)
   .await?;
   if usize::try_from(owned).unwrap_or(0) != test_ids.len() {

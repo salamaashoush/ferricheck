@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, build_id, commit_sha FROM suite_runs WHERE suite_id = $1 AND project_id = $2 ORDER BY id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "build_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "build_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "commit_sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "commit_sha"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "02b182f5ebb859f4d5f3ee7cb2fff26a3a6538e2f9a73a529fdb9c36ae7d0bdc"
+}

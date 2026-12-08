@@ -14,7 +14,7 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use ferricheck_server::config::{Email, Role, ServerConfig, Signup};
+use ferricheck_server::config::{Edition, EgressConfig, Email, Role, ServerConfig, Signup};
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::sync::Mutex;
@@ -44,8 +44,17 @@ fn config(storage: &Path) -> ServerConfig {
     email: Email::Off,
     mail_from: "ferricheck <alerts@example.com>".to_owned(),
     invitation_seconds: 604_800,
+    ai_provider: None,
+    ai_api_key: None,
     anthropic_api_key: None,
+    openai_api_key: None,
+    bedrock_region: None,
+    bedrock_access_key_id: None,
+    bedrock_secret_access_key: None,
+    bedrock_session_token: None,
+    bedrock_bearer_token: None,
     ai_model: "test".to_owned(),
+    ai_base_url: None,
     ai_url: "https://api.anthropic.com".parse().unwrap(),
     ai_agent_model: "test".to_owned(),
     ai_triage_model: "test-triage".to_owned(),
@@ -59,7 +68,7 @@ fn config(storage: &Path) -> ServerConfig {
     google_client_secret: None,
     oauth_test_base: None,
     vendor_test_base: None,
-    plans_enabled: None,
+    edition: Edition::SelfHosted,
     admin_email: None,
     admin_password: None,
     stripe_secret_key: None,
@@ -77,6 +86,7 @@ fn config(storage: &Path) -> ServerConfig {
     trust_proxy: false,
     auth_attempts: 20,
     allow_private_egress: true,
+    egress: EgressConfig::default(),
     dns_resolver: None,
     internal_url: None,
     recording_max_minutes: 15,

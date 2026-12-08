@@ -281,12 +281,7 @@ async fn collector() -> (Arc<Collector>, String) {
 }
 
 async fn plan(app: &TestApp, org: &str, plan: &str) {
-  sqlx::query("UPDATE organizations SET assigned_plan = $2 WHERE slug = $1")
-    .bind(org)
-    .bind(plan)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, org, plan).await;
 }
 
 async fn destination(app: &TestApp, owner: &str, org: &str, body: Value) -> String {

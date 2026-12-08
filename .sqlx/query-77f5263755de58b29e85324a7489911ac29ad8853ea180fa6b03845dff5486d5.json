@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE suite_test_triage\n     SET category = NULL,\n         updated_by = $3,\n         api_key_id = $4,\n         updated_by_name = coalesce((SELECT coalesce(name, email) FROM users WHERE id = $3),\n                                    (SELECT name FROM api_keys WHERE id = $4)),\n         updated_at = now()\n     WHERE suite_run_id = $1 AND test_id = ANY($2)\n       AND (issue_url IS NOT NULL OR note IS NOT NULL)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "77f5263755de58b29e85324a7489911ac29ad8853ea180fa6b03845dff5486d5"
+}

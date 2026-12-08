@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET tunnel_id = $2 WHERE browser_session_id = $1 AND status IN ('queued', 'offered', 'leased')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a4a66be1037778f0c12bdb7e7f4513da76608a1b3617dcaddb2b0dc814da7ad8"
+}

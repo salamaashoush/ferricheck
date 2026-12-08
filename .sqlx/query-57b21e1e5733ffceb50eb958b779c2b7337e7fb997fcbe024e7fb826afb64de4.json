@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO visual_masks (org_id, project_id, test_id, name, browser, regions, updated_by, updated_at)\n     VALUES ($1, $2, $3, $4, $5, $6, $7, now())\n     ON CONFLICT (project_id, test_id, name, browser)\n     DO UPDATE SET regions = EXCLUDED.regions, updated_by = EXCLUDED.updated_by, updated_at = now()\n     RETURNING updated_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "visual_masks",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "57b21e1e5733ffceb50eb958b779c2b7337e7fb997fcbe024e7fb826afb64de4"
+}

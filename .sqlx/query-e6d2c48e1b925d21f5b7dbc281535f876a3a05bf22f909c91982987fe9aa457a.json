@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE slos\n         SET description = $4,\n             check_ids = $5,\n             sli_kind = $6,\n             latency_threshold_ms = $7,\n             target_pct = $8,\n             window_days = $9,\n             min_runs_for_alert = $10,\n             enabled = $11,\n             updated_at = now()\n         WHERE id = $1 AND project_id = $2 AND org_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "UuidArray",
+        "Text",
+        "Int4",
+        "Float8",
+        "Int4",
+        "Int4",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e6d2c48e1b925d21f5b7dbc281535f876a3a05bf22f909c91982987fe9aa457a"
+}

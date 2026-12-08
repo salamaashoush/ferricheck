@@ -23,7 +23,7 @@ use crate::output::{CONFIRMATION_EXIT, Failure, Output, table};
 pub const EMBEDDED_SELFHOST_YAML: &str = include_str!("../../../deploy/compose/selfhost.yaml");
 
 const DEFAULT_PUBLIC_URL: &str = "http://localhost:3000";
-const DEFAULT_VERSION: &str = "main";
+const DEFAULT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const SECRET_KEY_BYTES: usize = 32;
 const POSTGRES_PASSWORD_BYTES: usize = 24;
 const MIN_COMPOSE_VERSION: (u64, u64, u64) = (2, 23, 0);
@@ -263,7 +263,7 @@ fn render_env(
   }
   text.push_str(
     "\n\
-     FERRICHECK_SIGNUP=open\n\
+     FERRICHECK_SIGNUP=invite\n\
      FERRICHECK_ALLOW_PRIVATE_EGRESS=false\n\
      # Granular SSRF egress overrides (cloud metadata IPs remain denied by default):\n\
      # FERRICHECK_EGRESS_ALLOW_CIDRS=\n\
@@ -1478,7 +1478,7 @@ mod tests {
     let args = InitArgs {
       dir: dir.clone(),
       url: "https://monitor.example.com".to_owned(),
-      tag: "main".to_owned(),
+      tag: DEFAULT_VERSION.to_owned(),
       email_off: true,
       force: false,
       up: false,
@@ -1486,7 +1486,7 @@ mod tests {
     let out = Output::new(ferricheck_cli_common::output::Format::Json);
     let result = init(&args, out).unwrap();
     assert_eq!(result["publicUrl"], "https://monitor.example.com");
-    assert_eq!(result["version"], "main");
+    assert_eq!(result["version"], DEFAULT_VERSION);
     assert_eq!(result["emailOff"], true);
     assert_eq!(result["started"], false);
 
@@ -1505,7 +1505,8 @@ mod tests {
     assert_eq!(base64::engine::general_purpose::STANDARD.decode(key).unwrap().len(), 32);
     let pw = vars.get("POSTGRES_PASSWORD").unwrap();
     assert_eq!(pw.len(), 48);
-    assert_eq!(vars.get("FERRICHECK_VERSION").unwrap(), "main");
+    assert_eq!(vars.get("FERRICHECK_VERSION").unwrap(), DEFAULT_VERSION);
+    assert_eq!(vars.get("FERRICHECK_SIGNUP").unwrap(), "invite");
     assert_eq!(vars.get("FERRICHECK_PORT").unwrap(), "3000");
     assert_eq!(
       vars.get("FERRICHECK_PUBLIC_URL").unwrap(),
@@ -1573,7 +1574,7 @@ mod tests {
     };
     assert_eq!(args.dir, PathBuf::from("."));
     assert_eq!(args.url, "http://localhost:3000");
-    assert_eq!(args.tag, "main");
+    assert_eq!(args.tag, DEFAULT_VERSION);
     assert!(args.email_off);
     assert!(!args.force);
     assert!(!args.up);
@@ -1791,7 +1792,7 @@ mod tests {
       &InitArgs {
         dir: dir.clone(),
         url: "http://localhost:3000".to_owned(),
-        tag: "main".to_owned(),
+        tag: DEFAULT_VERSION.to_owned(),
         email_off: true,
         force: false,
         up: false,
@@ -1811,7 +1812,7 @@ mod tests {
     )
     .unwrap();
     assert_eq!(dry["dryRun"], true);
-    assert_eq!(dry["ferricheckVersion"], "main");
+    assert_eq!(dry["ferricheckVersion"], DEFAULT_VERSION);
     assert!(!dir.join("backups").exists());
 
     // Loosen permissions to verify update_env_version tightens back to 0600 and preserves secrets.

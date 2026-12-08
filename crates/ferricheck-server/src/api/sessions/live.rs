@@ -335,12 +335,13 @@ fn spawn_display_writer(
 async fn persist_display(state: &AppState, (org, project): (Uuid, Uuid), id: Uuid, active: ActiveDisplay) {
   let result = async {
     let mut tx = state.db.begin().await?;
-    // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
-    sqlx::query("UPDATE browser_sessions SET active_display = $2 WHERE id = $1")
-      .bind(id)
-      .bind(active.as_str())
-      .execute(&mut *tx)
-      .await?;
+    sqlx::query!(
+      "UPDATE browser_sessions SET active_display = $2 WHERE id = $1",
+      id,
+      active.as_str(),
+    )
+    .execute(&mut *tx)
+    .await?;
     publish(
       &mut *tx,
       org,
@@ -486,16 +487,15 @@ async fn hold(state: &AppState, org: Uuid, id: Uuid) -> anyhow::Result<Option<(b
     .await?;
   }
   let egress = if row.is_some() {
-    // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
-    sqlx::query_as::<_, (Option<Uuid>, bool, bool)>(
-      "SELECT tunnel_id, proxy IS NOT NULL,
-              EXISTS (SELECT 1 FROM browser_session_events WHERE session_id = $1 AND kind = 'tunnel_changed')
-       FROM browser_sessions WHERE id = $1",
+    sqlx::query!(
+      r#"SELECT tunnel_id, proxy IS NOT NULL AS "has_proxy!",
+                EXISTS (SELECT 1 FROM browser_session_events WHERE session_id = $1 AND kind = 'tunnel_changed') AS "tunnel_changed!"
+         FROM browser_sessions WHERE id = $1"#,
+      id,
     )
-    .bind(id)
     .fetch_optional(&mut *tx)
     .await?
-    .unwrap_or((None, false, false))
+    .map_or((None, false, false), |r| (r.tunnel_id, r.has_proxy, r.tunnel_changed))
   } else {
     (None, false, false)
   };

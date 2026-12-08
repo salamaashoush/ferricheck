@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT NOT EXISTS (SELECT 1 FROM users LIMIT 1) AS \"needs_setup!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "needs_setup!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c272d372112f6e2f30290aaced95ca5d4b52e9d7948d25a1d89371d2339c8b43"
+}

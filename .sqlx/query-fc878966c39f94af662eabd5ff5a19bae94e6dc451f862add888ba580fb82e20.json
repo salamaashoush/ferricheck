@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.location_id, r.browsers, r.capabilities, r.ferridriver_version\n     FROM runners r\n     WHERE r.location_id = ANY($1)\n       AND r.revoked_at IS NULL\n       AND r.last_seen_at > now() - interval '2 minutes'\n       AND r.goodbye_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "location_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "location_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "browsers",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "browsers"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "capabilities",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "capabilities"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ferridriver_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "ferridriver_version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "fc878966c39f94af662eabd5ff5a19bae94e6dc451f862add888ba580fb82e20"
+}

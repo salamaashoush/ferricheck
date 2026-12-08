@@ -581,12 +581,13 @@ struct TrendRow {
 }
 
 async fn ensure_suite(state: &AppState, access: &ProjectAccess, id: Uuid) -> ApiResult<()> {
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM suites WHERE id = $1 AND project_id = $2)")
-    .bind(id)
-    .bind(access.project_id)
-    .fetch_one(&state.db)
-    .await?;
+  let exists = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM suites WHERE id = $1 AND project_id = $2) AS "exists!""#,
+    id,
+    access.project_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
   if exists {
     Ok(())
   } else {
@@ -615,30 +616,30 @@ async fn suite_trends(
     .as_deref()
     .map(str::trim)
     .filter(|branch| !branch.is_empty());
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let rows = sqlx::query_as::<_, TrendRow>(
-    "SELECT date_trunc('day', coalesce(r.started_at, r.created_at), 'UTC') AS day,
-            count(*) AS runs,
-            count(*) FILTER (WHERE r.status = 'passed') AS passed,
-            count(*) FILTER (WHERE r.status = 'failed') AS failed,
-            coalesce(sum(r.flaky), 0)::bigint AS flaky_tests,
-            (percentile_cont(0.5) WITHIN GROUP (
-               ORDER BY extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000
-            ) FILTER (WHERE r.finished_at IS NOT NULL))::bigint AS p50_duration_ms,
-            (percentile_cont(0.95) WITHIN GROUP (
-               ORDER BY extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000
-            ) FILTER (WHERE r.finished_at IS NOT NULL))::bigint AS p95_duration_ms
-     FROM suite_runs r
-     WHERE r.suite_id = $1
-       AND r.status IN ('passed', 'failed')
-       AND coalesce(r.started_at, r.created_at) >= now() - make_interval(days => $2)
-       AND ($3::text IS NULL OR r.branch = $3)
-     GROUP BY 1
-     ORDER BY 1 ASC",
+  let rows = sqlx::query_as!(
+    TrendRow,
+    r#"SELECT date_trunc('day', coalesce(r.started_at, r.created_at), 'UTC') AS "day!",
+              count(*) AS "runs!",
+              count(*) FILTER (WHERE r.status = 'passed') AS "passed!",
+              count(*) FILTER (WHERE r.status = 'failed') AS "failed!",
+              coalesce(sum(r.flaky), 0)::bigint AS "flaky_tests!",
+              (percentile_cont(0.5) WITHIN GROUP (
+                 ORDER BY extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000
+              ) FILTER (WHERE r.finished_at IS NOT NULL))::bigint AS p50_duration_ms,
+              (percentile_cont(0.95) WITHIN GROUP (
+                 ORDER BY extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000
+              ) FILTER (WHERE r.finished_at IS NOT NULL))::bigint AS p95_duration_ms
+       FROM suite_runs r
+       WHERE r.suite_id = $1
+         AND r.status IN ('passed', 'failed')
+         AND coalesce(r.started_at, r.created_at) >= now() - make_interval(days => $2)
+         AND ($3::text IS NULL OR r.branch = $3)
+       GROUP BY 1
+       ORDER BY 1 ASC"#,
+    id,
+    days,
+    branch,
   )
-  .bind(id)
-  .bind(days)
-  .bind(branch)
   .fetch_all(&state.db)
   .await?;
   let items = rows
@@ -853,13 +854,13 @@ async fn resolve_matrix_scope(
   let mut single_run: Option<Uuid> = None;
 
   if let Some(run_id) = query.run_id {
-    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-    let seed = sqlx::query_as::<_, MatrixSeedRow>(
+    let seed = sqlx::query_as!(
+      MatrixSeedRow,
       "SELECT id, build_id, commit_sha FROM suite_runs WHERE id = $1 AND suite_id = $2 AND project_id = $3",
+      run_id,
+      suite_id,
+      project_id,
     )
-    .bind(run_id)
-    .bind(suite_id)
-    .bind(project_id)
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::NotFound("suite run"))?;
@@ -873,12 +874,12 @@ async fn resolve_matrix_scope(
       }
     }
   } else if build_id.is_none() && commit.is_none() {
-    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-    let latest = sqlx::query_as::<_, MatrixSeedRow>(
+    let latest = sqlx::query_as!(
+      MatrixSeedRow,
       "SELECT id, build_id, commit_sha FROM suite_runs WHERE suite_id = $1 AND project_id = $2 ORDER BY id DESC LIMIT 1",
+      suite_id,
+      project_id,
     )
-    .bind(suite_id)
-    .bind(project_id)
     .fetch_optional(&state.db)
     .await?;
     let Some(latest) = latest else {
@@ -923,33 +924,33 @@ async fn suite_matrix(
     }));
   };
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let run_rows = sqlx::query_as::<_, MatrixRunRow>(
-    "SELECT r.id,
-            r.browser,
-            r.status,
-            r.passed::bigint AS passed,
-            r.failed::bigint AS failed,
-            r.flaky::bigint AS flaky,
-            r.skipped::bigint AS skipped,
-            CASE WHEN r.finished_at IS NOT NULL
-                 THEN (extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000)::bigint
-            END AS duration_ms,
-            r.started_at
-     FROM suite_runs r
-     WHERE r.suite_id = $1
-       AND r.project_id = $2
-       AND ($3::text IS NULL OR r.build_id = $3)
-       AND ($4::text IS NULL OR r.commit_sha LIKE $4)
-       AND ($5::uuid IS NULL OR r.id = $5)
-     ORDER BY r.browser ASC, r.id DESC
-     LIMIT 50",
+  let run_rows = sqlx::query_as!(
+    MatrixRunRow,
+    r#"SELECT r.id,
+              r.browser,
+              r.status,
+              r.passed::bigint AS "passed!",
+              r.failed::bigint AS "failed!",
+              r.flaky::bigint AS "flaky!",
+              r.skipped::bigint AS "skipped!",
+              CASE WHEN r.finished_at IS NOT NULL
+                   THEN (extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000)::bigint
+              END AS duration_ms,
+              r.started_at
+       FROM suite_runs r
+       WHERE r.suite_id = $1
+         AND r.project_id = $2
+         AND ($3::text IS NULL OR r.build_id = $3)
+         AND ($4::text IS NULL OR r.commit_sha LIKE $4)
+         AND ($5::uuid IS NULL OR r.id = $5)
+       ORDER BY r.browser ASC, r.id DESC
+       LIMIT 50"#,
+    id,
+    access.project_id,
+    scope.build_id.as_deref(),
+    scope.commit_prefix.as_deref(),
+    scope.single_run,
   )
-  .bind(id)
-  .bind(access.project_id)
-  .bind(scope.build_id.as_deref())
-  .bind(scope.commit_prefix.as_deref())
-  .bind(scope.single_run)
   .fetch_all(&state.db)
   .await?;
 
@@ -977,24 +978,24 @@ async fn suite_matrix(
     })
     .collect();
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let result_rows = sqlx::query_as::<_, MatrixResultRow>(
-    "SELECT tr.suite_run_id,
-            tr.test_id,
-            t.file,
-            t.title_path,
-            t.config_project,
-            bool_or(tr.status IN ('failed', 'timed_out')) AS failed_once,
-            (array_agg(tr.status ORDER BY tr.delivery DESC, tr.attempt DESC, tr.seq DESC))[1] AS latest_status,
-            (array_agg(tr.duration_ms ORDER BY tr.delivery DESC, tr.attempt DESC, tr.seq DESC))[1] AS duration_ms,
-            bool_or(tr.final) AS settled
-     FROM test_results tr
-     JOIN tests t ON t.id = tr.test_id
-     WHERE tr.suite_run_id = ANY($1)
-     GROUP BY tr.suite_run_id, tr.test_id, t.file, t.title_path, t.config_project
-     ORDER BY t.file, t.title_path, tr.suite_run_id DESC",
+  let result_rows = sqlx::query_as!(
+    MatrixResultRow,
+    r#"SELECT tr.suite_run_id AS "suite_run_id!",
+              tr.test_id,
+              t.file,
+              t.title_path,
+              t.config_project,
+              bool_or(tr.status IN ('failed', 'timed_out')) AS "failed_once!",
+              (array_agg(tr.status ORDER BY tr.delivery DESC, tr.attempt DESC, tr.seq DESC))[1] AS "latest_status!",
+              (array_agg(tr.duration_ms ORDER BY tr.delivery DESC, tr.attempt DESC, tr.seq DESC))[1] AS duration_ms,
+              bool_or(tr.final) AS "settled!"
+       FROM test_results tr
+       JOIN tests t ON t.id = tr.test_id
+       WHERE tr.suite_run_id = ANY($1)
+       GROUP BY tr.suite_run_id, tr.test_id, t.file, t.title_path, t.config_project
+       ORDER BY t.file, t.title_path, tr.suite_run_id DESC"#,
+    &run_ids,
   )
-  .bind(&run_ids)
   .fetch_all(&state.db)
   .await?;
 

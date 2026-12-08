@@ -314,7 +314,7 @@ pub fn for_route(method: &Method, template: &str) -> Option<Need> {
     | [
       "members" | "invitations" | "api-keys" | "agents" | "agent-policy" | "sso" | "domains" | "group-roles"
       | "scim-tokens" | "audit" | "data-controls" | "data-export" | "observability" | "deleted-projects" | "leave"
-      | "encryption" | "anthropic-key" | "ai-provider" | "network" | "audit-destinations",
+      | "encryption" | "ai-provider" | "network" | "audit-destinations",
       ..,
     ] => Need::Scope(Admin),
     _ => return None,
@@ -348,7 +348,7 @@ fn in_project(segments: &[&str], read: bool) -> Option<Need> {
     // Deciding on a screenshot rewrites the baseline others compare against.
     ["visual", ..] => pick(ChecksRead, VisualApprove),
     // Connecting to a session, whatever the method, drives its browser.
-    ["sessions", "{id}", "socket" | "cdp" | "mcp"] => Need::Scope(SessionsRun),
+    ["sessions", "{id}", "socket" | "cdp" | "mcp" | "wland"] => Need::Scope(SessionsRun),
     ["sessions" | "browser-profiles", ..] => pick(ChecksRead, SessionsRun),
     // An ephemeral tunnel opens for either a suite run (`suites:run`) or a
     // browser session (`sessions:run`), and can be closed by its opener or a

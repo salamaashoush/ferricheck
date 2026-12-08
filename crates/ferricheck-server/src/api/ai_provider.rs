@@ -150,7 +150,6 @@ pub struct AiProviderTestResult {
   pub error: Option<String>,
 }
 
-#[derive(sqlx::FromRow)]
 struct StoredRow {
   provider: String,
   auth_mode: String,
@@ -164,17 +163,6 @@ struct StoredRow {
   updated_at: DateTime<Utc>,
 }
 
-#[derive(sqlx::FromRow)]
-struct LegacyRow {
-  #[sqlx(rename = "anthropic_key")]
-  sealed: Option<Vec<u8>>,
-  #[sqlx(rename = "anthropic_key_hint")]
-  hint: Option<String>,
-  #[sqlx(rename = "anthropic_key_set_at")]
-  set_at: Option<DateTime<Utc>>,
-}
-
-#[derive(sqlx::FromRow)]
 struct TxConfigRow {
   provider: String,
   auth_mode: String,
@@ -184,23 +172,13 @@ struct TxConfigRow {
 }
 
 async fn load_stored_row(db: &sqlx::PgPool, org: uuid::Uuid) -> sqlx::Result<Option<StoredRow>> {
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  sqlx::query_as::<_, StoredRow>(
+  sqlx::query_as!(
+    StoredRow,
     "SELECT provider, auth_mode, model, agent_model, triage_model, base_url, aws_region,
             credentials_encrypted, credential_hint, updated_at
      FROM org_ai_config WHERE org_id = $1",
+    org,
   )
-  .bind(org)
-  .fetch_optional(db)
-  .await
-}
-
-async fn load_legacy_row(db: &sqlx::PgPool, org: uuid::Uuid) -> sqlx::Result<Option<LegacyRow>> {
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  sqlx::query_as::<_, LegacyRow>(
-    "SELECT anthropic_key, anthropic_key_hint, anthropic_key_set_at FROM organizations WHERE id = $1",
-  )
-  .bind(org)
   .fetch_optional(db)
   .await
 }
@@ -227,27 +205,6 @@ async fn load(state: &AppState, org: uuid::Uuid) -> ApiResult<OrgAiProvider> {
       has_credentials: row.credentials_encrypted.is_some(),
       credential_hint: row.credential_hint,
       updated_at: Some(row.updated_at),
-      server_provider,
-      server_model,
-      allow_private_egress,
-    });
-  }
-
-  if let Some(legacy) = load_legacy_row(&state.db, org).await?
-    && legacy.sealed.is_some()
-  {
-    return Ok(OrgAiProvider {
-      source: AiProviderSource::Organization,
-      provider: Some(Provider::Anthropic),
-      auth_mode: Some(AiAuthMode::ApiKey),
-      model: None,
-      agent_model: None,
-      triage_model: None,
-      base_url: None,
-      aws_region: None,
-      has_credentials: true,
-      credential_hint: legacy.hint,
-      updated_at: legacy.set_at,
       server_provider,
       server_model,
       allow_private_egress,
@@ -463,7 +420,7 @@ fn validate_provider_fields(
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/ai-provider", tag = "organizations",
   params(("org" = String, Path)), responses((status = 200, body = OrgAiProvider)))]
 async fn get_ai_provider(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<OrgAiProvider>> {
-  access.require(OrgAction::BillingManage)?;
+  access.require(OrgAction::AiManage)?;
   Ok(Json(load(&state, access.org_id).await?))
 }
 
@@ -474,7 +431,6 @@ async fn prepare_sealed_credentials(
   decision: CredentialDecision,
   inline_creds: Option<&OrgAiCredentials>,
   existing_stored: Option<&StoredRow>,
-  existing_legacy: Option<&LegacyRow>,
 ) -> ApiResult<Option<(Vec<u8>, Option<String>)>> {
   match decision {
     CredentialDecision::Clear => Ok(None),
@@ -491,16 +447,6 @@ async fn prepare_sealed_credentials(
           .clone()
           .ok_or_else(|| anyhow::anyhow!("existing org_ai_config is missing credentials"))?;
         Ok(Some((sealed, row.credential_hint.clone())))
-      } else if let Some(legacy_sealed) = existing_legacy.and_then(|l| l.sealed.as_ref()) {
-        let key = String::from_utf8(state.keys.open(org, Purpose::AnthropicKey, legacy_sealed).await?)
-          .map_err(|_| anyhow::anyhow!("legacy Anthropic key is not UTF-8"))?;
-        let migrated = OrgAiCredentials {
-          api_key: Some(key),
-          ..Default::default()
-        };
-        let hint = credential_hint(AiAuthMode::ApiKey, &migrated);
-        let sealed = state.keys.seal_json(org, Purpose::AiProvider, &migrated).await?;
-        Ok(Some((sealed, hint)))
       } else {
         Err(ApiError::invalid(
           "apiKey",
@@ -516,7 +462,6 @@ fn resolve_tx_credentials(
   decision: CredentialDecision,
   prepared_creds: Option<(Vec<u8>, Option<String>)>,
   current_in_tx: Option<TxConfigRow>,
-  legacy_set: bool,
 ) -> ApiResult<(Option<Vec<u8>>, Option<String>)> {
   let field = match cfg.auth_mode {
     AiAuthMode::Sigv4 => "accessKeyId",
@@ -546,17 +491,6 @@ fn resolve_tx_credentials(
           .credentials_encrypted
           .ok_or_else(|| ApiError::invalid(field, "fresh credentials are required when no credentials are stored"))?;
         Ok((Some(bytes), cur.credential_hint))
-      } else if legacy_set && cfg.provider == Provider::Anthropic && cfg.auth_mode == AiAuthMode::ApiKey {
-        if cfg.base_url.is_some() {
-          return Err(ApiError::invalid(
-            field,
-            "fresh credentials are required when changing the endpoint URL",
-          ));
-        }
-        match prepared_creds {
-          Some((bytes, hint)) => Ok((Some(bytes), hint)),
-          None => Err(ApiError::invalid(field, "fresh credentials are required")),
-        }
       } else {
         Err(ApiError::invalid(
           field,
@@ -586,26 +520,22 @@ async fn save_org_ai_config(
 ) -> ApiResult<()> {
   let mut tx = state.db.begin().await?;
   // Serialize concurrent updates to this organization's AI config.
-  let legacy_set = sqlx::query_scalar!(
-    r#"SELECT anthropic_key IS NOT NULL AS "set!" FROM organizations WHERE id = $1 FOR UPDATE"#,
-    access.org_id
-  )
-  .fetch_one(&mut *tx)
-  .await?;
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let current_in_tx = sqlx::query_as::<_, TxConfigRow>(
+  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", access.org_id)
+    .fetch_one(&mut *tx)
+    .await?;
+  let current_in_tx = sqlx::query_as!(
+    TxConfigRow,
     "SELECT provider, auth_mode, base_url, credentials_encrypted, credential_hint
      FROM org_ai_config WHERE org_id = $1 FOR UPDATE",
+    access.org_id,
   )
-  .bind(access.org_id)
   .fetch_optional(&mut *tx)
   .await?;
 
-  let replaced = current_in_tx.is_some() || legacy_set;
-  let (sealed_bytes, hint) = resolve_tx_credentials(cfg, decision, prepared_creds, current_in_tx, legacy_set)?;
+  let replaced = current_in_tx.is_some();
+  let (sealed_bytes, hint) = resolve_tx_credentials(cfg, decision, prepared_creds, current_in_tx)?;
 
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  sqlx::query(
+  sqlx::query!(
     "INSERT INTO org_ai_config (
        org_id, provider, auth_mode, model, agent_model, triage_model,
        base_url, aws_region, credentials_encrypted, credential_hint, updated_at
@@ -622,31 +552,19 @@ async fn save_org_ai_config(
        credentials_encrypted = EXCLUDED.credentials_encrypted,
        credential_hint = EXCLUDED.credential_hint,
        updated_at = now()",
+    access.org_id,
+    cfg.provider.as_str(),
+    cfg.auth_mode.as_str(),
+    cfg.model,
+    cfg.agent_model,
+    cfg.triage_model,
+    cfg.base_url,
+    cfg.aws_region,
+    sealed_bytes,
+    hint,
   )
-  .bind(access.org_id)
-  .bind(cfg.provider.as_str())
-  .bind(cfg.auth_mode.as_str())
-  .bind(&cfg.model)
-  .bind(&cfg.agent_model)
-  .bind(&cfg.triage_model)
-  .bind(&cfg.base_url)
-  .bind(&cfg.aws_region)
-  .bind(&sealed_bytes)
-  .bind(&hint)
   .execute(&mut *tx)
   .await?;
-
-  // Clear legacy `organizations.anthropic_key*` atomically in the same transaction.
-  if legacy_set {
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    sqlx::query(
-      "UPDATE organizations SET anthropic_key = NULL, anthropic_key_hint = NULL, anthropic_key_set_at = NULL
-       WHERE id = $1",
-    )
-    .bind(access.org_id)
-    .execute(&mut *tx)
-    .await?;
-  }
 
   audit::record(
     &mut *tx,
@@ -666,7 +584,7 @@ async fn save_org_ai_config(
     }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, None, EventKind::BillingUpdated, json!({})).await?;
+  publish(&mut *tx, access.org_id, None, EventKind::OrgUpdated, json!({})).await?;
   tx.commit().await?;
   Ok(())
 }
@@ -685,7 +603,7 @@ async fn put_ai_provider(
   access: OrgAccess,
   Json(input): Json<OrgAiProviderInput>,
 ) -> ApiResult<Json<OrgAiProvider>> {
-  access.require(OrgAction::BillingManage)?;
+  access.require(OrgAction::AiManage)?;
   let auth_mode = input
     .auth_mode
     .unwrap_or_else(|| AiAuthMode::default_for(input.provider));
@@ -714,11 +632,6 @@ async fn put_ai_provider(
   )?;
 
   let existing_stored = load_stored_row(&state.db, access.org_id).await?;
-  let existing_legacy = if existing_stored.is_none() {
-    load_legacy_row(&state.db, access.org_id).await?
-  } else {
-    None
-  };
   let existing_meta = if let Some(ref row) = existing_stored {
     let existing_provider = Provider::parse(&row.provider)
       .ok_or_else(|| anyhow::anyhow!("unknown org_ai_config provider: {}", row.provider))?;
@@ -729,13 +642,6 @@ async fn put_ai_provider(
       auth_mode: existing_mode,
       base_url: row.base_url.as_deref(),
       has_credentials: row.credentials_encrypted.is_some(),
-    })
-  } else if existing_legacy.as_ref().is_some_and(|l| l.sealed.is_some()) {
-    Some(ExistingCredentials {
-      provider: Provider::Anthropic,
-      auth_mode: AiAuthMode::ApiKey,
-      base_url: None,
-      has_credentials: true,
     })
   } else {
     None
@@ -755,7 +661,6 @@ async fn put_ai_provider(
     decision,
     inline_creds.as_ref(),
     existing_stored.as_ref(),
-    existing_legacy.as_ref(),
   )
   .await?;
   save_org_ai_config(&state, &access, &cfg, decision, prepared_creds).await?;
@@ -764,57 +669,32 @@ async fn put_ai_provider(
 
 /// Remove the organization's AI provider configuration.
 ///
-/// Clears both the multi-provider configuration and any legacy Anthropic key
-/// so the organization falls back to the server's AI provider (if configured).
+/// Clears the organization's AI provider configuration so the organization
+/// falls back to the server's AI provider (if configured).
 #[utoipa::path(delete, path = "/api/v1/orgs/{org}/ai-provider", tag = "organizations",
   params(("org" = String, Path)), responses((status = 204), (status = 404, description = "No AI provider is configured")))]
 async fn delete_ai_provider(State(state): State<AppState>, access: OrgAccess) -> ApiResult<StatusCode> {
-  access.require(OrgAction::BillingManage)?;
+  access.require(OrgAction::AiManage)?;
   let mut tx = state.db.begin().await?;
-  // Lock `organizations` before touching `org_ai_config` to match the lock
-  // order of `save_org_ai_config` and `anthropic_key::put_key`.
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let legacy: Option<(bool, Option<String>)> =
-    sqlx::query_as("SELECT anthropic_key IS NOT NULL, anthropic_key_hint FROM organizations WHERE id = $1 FOR UPDATE")
-      .bind(access.org_id)
-      .fetch_optional(&mut *tx)
-      .await?;
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let removed_config: Option<(String, Option<String>)> =
-    sqlx::query_as("DELETE FROM org_ai_config WHERE org_id = $1 RETURNING provider, credential_hint")
-      .bind(access.org_id)
-      .fetch_optional(&mut *tx)
-      .await?;
-  let removed_legacy = if let Some((true, hint)) = legacy {
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    sqlx::query(
-      "UPDATE organizations SET anthropic_key = NULL, anthropic_key_hint = NULL, anthropic_key_set_at = NULL
-       WHERE id = $1",
-    )
-    .bind(access.org_id)
-    .execute(&mut *tx)
+  sqlx::query!("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", access.org_id)
+    .fetch_one(&mut *tx)
     .await?;
-    Some(hint)
-  } else {
-    None
-  };
-
-  if removed_config.is_none() && removed_legacy.is_none() {
-    return Err(ApiError::NotFound("AI provider"));
-  }
-  let (provider, hint) = match removed_config {
-    Some((provider, hint)) => (provider, hint),
-    None => ("anthropic".to_owned(), removed_legacy.flatten()),
-  };
+  let removed = sqlx::query!(
+    "DELETE FROM org_ai_config WHERE org_id = $1 RETURNING provider, credential_hint",
+    access.org_id,
+  )
+  .fetch_optional(&mut *tx)
+  .await?
+  .ok_or(ApiError::NotFound("AI provider"))?;
   audit::record(
     &mut *tx,
     &access,
     "organization.ai_provider_removed",
     &access.slug,
-    json!({ "provider": provider, "hint": hint }),
+    json!({ "provider": removed.provider, "hint": removed.credential_hint }),
   )
   .await?;
-  publish(&mut *tx, access.org_id, None, EventKind::BillingUpdated, json!({})).await?;
+  publish(&mut *tx, access.org_id, None, EventKind::OrgUpdated, json!({})).await?;
   tx.commit().await?;
   Ok(StatusCode::NO_CONTENT)
 }
@@ -830,7 +710,6 @@ struct ProbeTarget {
 fn resolve_test_target(
   input: &OrgAiProviderTestInput,
   stored: Option<&StoredRow>,
-  legacy: Option<&LegacyRow>,
   egress_policy: &crate::egress::EgressPolicy,
 ) -> ApiResult<ProbeTarget> {
   if let Some(provider) = input.provider {
@@ -874,25 +753,6 @@ fn resolve_test_target(
       model,
     });
   }
-  if legacy.is_some_and(|l| l.sealed.is_some()) {
-    let provider = Provider::Anthropic;
-    let auth_mode = input.auth_mode.unwrap_or(AiAuthMode::ApiKey);
-    let (base_url, aws_region) = validate_provider_fields(
-      provider,
-      auth_mode,
-      input.base_url.as_deref(),
-      input.aws_region.as_deref(),
-      egress_policy,
-    )?;
-    let model = validate_optional_model("model", input.model.as_deref())?;
-    return Ok(ProbeTarget {
-      provider,
-      auth_mode,
-      base_url,
-      aws_region,
-      model,
-    });
-  }
   Err(ApiError::invalid(
     "provider",
     "select a provider or save an organization AI provider first",
@@ -905,7 +765,6 @@ async fn resolve_test_credentials(
   target: &ProbeTarget,
   input: &OrgAiProviderTestInput,
   stored: Option<&StoredRow>,
-  legacy: Option<&LegacyRow>,
 ) -> ApiResult<Option<OrgAiCredentials>> {
   let inline_creds = parse_inline_credentials(
     target.auth_mode,
@@ -933,19 +792,6 @@ async fn resolve_test_credentials(
         .await?,
     ));
   }
-  if stored.is_none()
-    && target.provider == Provider::Anthropic
-    && target.auth_mode == AiAuthMode::ApiKey
-    && target.base_url.is_none()
-    && let Some(legacy_sealed) = legacy.and_then(|l| l.sealed.as_ref())
-  {
-    let key = String::from_utf8(state.keys.open(org, Purpose::AnthropicKey, legacy_sealed).await?)
-      .map_err(|_| anyhow::anyhow!("legacy Anthropic key is not UTF-8"))?;
-    return Ok(Some(OrgAiCredentials {
-      api_key: Some(key),
-      ..Default::default()
-    }));
-  }
   let field = match target.auth_mode {
     AiAuthMode::Sigv4 => "accessKeyId",
     AiAuthMode::ApiKey | AiAuthMode::Bearer | AiAuthMode::None => "apiKey",
@@ -954,11 +800,7 @@ async fn resolve_test_credentials(
     row.provider == target.provider.as_str()
       && row.auth_mode == target.auth_mode.as_str()
       && row.base_url.as_deref() != target.base_url.as_deref()
-  }) || (stored.is_none()
-    && legacy.is_some_and(|l| l.sealed.is_some())
-    && target.provider == Provider::Anthropic
-    && target.auth_mode == AiAuthMode::ApiKey
-    && target.base_url.is_some());
+  });
   let message = if base_url_changed {
     "fresh credentials are required when testing a different endpoint URL"
   } else {
@@ -981,7 +823,7 @@ async fn test_ai_provider(
   access: OrgAccess,
   Json(input): Json<OrgAiProviderTestInput>,
 ) -> ApiResult<Json<AiProviderTestResult>> {
-  access.require(OrgAction::BillingManage)?;
+  access.require(OrgAction::AiManage)?;
   let decision = limiter::take(
     &state.db,
     &[(format!("ai_provider_test:{}", access.org_id), TEST_QUOTA)],
@@ -992,15 +834,8 @@ async fn test_ai_provider(
   }
 
   let stored = load_stored_row(&state.db, access.org_id).await?;
-  let legacy = if stored.is_none() {
-    load_legacy_row(&state.db, access.org_id).await?
-  } else {
-    None
-  };
-
-  let target = resolve_test_target(&input, stored.as_ref(), legacy.as_ref(), state.egress.policy())?;
-  let creds =
-    resolve_test_credentials(&state, access.org_id, &target, &input, stored.as_ref(), legacy.as_ref()).await?;
+  let target = resolve_test_target(&input, stored.as_ref(), state.egress.policy())?;
+  let creds = resolve_test_credentials(&state, access.org_id, &target, &input, stored.as_ref()).await?;
 
   let client = state.ai.build_org_client(
     target.provider,
@@ -1195,14 +1030,13 @@ mod tests {
       credentials_encrypted: Some(vec![1, 2, 3]),
       credential_hint: Some("1234".to_owned()),
     };
-    assert!(resolve_tx_credentials(&cfg_custom, CredentialDecision::Preserve, None, Some(tx_row), false).is_err());
+    assert!(resolve_tx_credentials(&cfg_custom, CredentialDecision::Preserve, None, Some(tx_row)).is_err());
     assert!(
       resolve_tx_credentials(
         &cfg_custom,
         CredentialDecision::Preserve,
         Some((vec![1, 2, 3], Some("1234".to_owned()))),
         None,
-        true,
       )
       .is_err()
     );

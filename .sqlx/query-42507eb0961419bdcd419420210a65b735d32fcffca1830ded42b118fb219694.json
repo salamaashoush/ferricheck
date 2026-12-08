@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO organization_billing (org_id, assigned_plan)\n     VALUES ($1, $2)\n     ON CONFLICT (org_id) DO UPDATE SET assigned_plan = EXCLUDED.assigned_plan\n     RETURNING plan",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "plan",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organization_billing",
+            "name": "plan"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "42507eb0961419bdcd419420210a65b735d32fcffca1830ded42b118fb219694"
+}

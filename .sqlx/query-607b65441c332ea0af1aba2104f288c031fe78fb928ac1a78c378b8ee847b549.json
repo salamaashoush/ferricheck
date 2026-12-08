@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.channel_id, r.policy_id, r.fallback, r.events\n     FROM alert_routes r\n     WHERE r.org_id = $1\n       AND r.subject = 'incidents'\n       AND NOT r.fallback\n       AND (r.project_id IS NULL OR r.project_id = $2)\n       AND (r.check_id IS NULL OR r.check_id = ANY($3))\n       AND (\n         cardinality(r.tags) = 0\n         OR EXISTS (SELECT 1 FROM checks c WHERE c.id = ANY($3) AND r.tags && c.tags)\n       )\n       AND $4 = ANY(r.severities)\n     ORDER BY r.created_at, r.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "policy_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "policy_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "fallback",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "fallback"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "events",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "alert_routes",
+            "name": "events"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "607b65441c332ea0af1aba2104f288c031fe78fb928ac1a78c378b8ee847b549"
+}

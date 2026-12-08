@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"total!\",\n                count(*) FILTER (WHERE coalesce(b.plan, 'free') = 'free') AS \"free!\"\n         FROM memberships m\n         JOIN organizations o ON o.id = m.org_id\n         LEFT JOIN organization_billing b ON b.org_id = o.id\n         WHERE m.user_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL AND o.deletion_requested_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "free!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "29c4c9fbab364152cdfc34c3eb87b91d0f094046b3fd1394e2370491e1192701"
+}

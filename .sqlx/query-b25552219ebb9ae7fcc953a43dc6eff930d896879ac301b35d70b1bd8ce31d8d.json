@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE incidents\n     SET status = 'open',\n         acknowledged_at = NULL,\n         acknowledged_by = NULL,\n         resolved_at = NULL,\n         resolution = NULL,\n         last_run_id = $2,\n         failing_locations = CASE WHEN $3 = ANY(failing_locations) THEN failing_locations\n                                  ELSE array_append(failing_locations, $3) END\n     WHERE id = $1\n       AND status = 'resolved'\n       AND resolution = 'fixed'\n       AND NOT EXISTS (SELECT 1 FROM incidents o WHERE o.check_id = $4 AND o.status <> 'resolved')\n     RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b25552219ebb9ae7fcc953a43dc6eff930d896879ac301b35d70b1bd8ce31d8d"
+}

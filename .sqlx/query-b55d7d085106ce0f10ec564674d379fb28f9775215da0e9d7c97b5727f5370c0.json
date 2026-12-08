@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE api_keys\n     SET expires_at = LEAST(\n       COALESCE(expires_at, now() + make_interval(hours => $2)),\n       now() + make_interval(hours => $2)\n     )\n     WHERE id = $1\n     RETURNING expires_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "expires_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "b55d7d085106ce0f10ec564674d379fb28f9775215da0e9d7c97b5727f5370c0"
+}

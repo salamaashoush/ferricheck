@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT provider, auth_mode, model, agent_model, triage_model, base_url, aws_region,\n            credentials_encrypted, credential_hint, updated_at\n     FROM org_ai_config WHERE org_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "auth_mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "auth_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "agent_model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "agent_model"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "triage_model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "triage_model"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "base_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "base_url"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "aws_region",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "aws_region"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "credentials_encrypted",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "credentials_encrypted"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "credential_hint",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "credential_hint"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "cc3632d4fe2994fbc228fd475b907dabf6397feeaf621589f7a3fb6d1837c737"
+}

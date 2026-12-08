@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO organization_billing (org_id, assigned_plan)\n     SELECT id, nullif($1, 'free') FROM organizations WHERE slug = $2\n     ON CONFLICT (org_id) DO UPDATE SET assigned_plan = EXCLUDED.assigned_plan",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7b046af1353d1803fc8b99fb40f2e7b93d893405cc70fe3f80174ebd27e90ff4"
+}

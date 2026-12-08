@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 use crate::api::types::{Cursor, Page};
 use crate::auth::{OrgAccess, ProjectAccess, reached_project};
+use crate::cloud::Limits;
 use crate::error::{ApiError, ApiResult};
 use crate::extract::{Json, Path, Query};
-use crate::plans::Limits;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -596,7 +596,7 @@ async fn vitals(
   let detailed = (now - Duration::days(i64::from(state.config.detail_days())))
     .duration_trunc(Duration::hours(1))
     .unwrap_or(since);
-  let hourly = since < detailed && crate::engine::history::backfilled(&state.db).await?;
+  let hourly = since < detailed;
   let mut points = Vec::new();
   if hourly {
     let hours = sqlx::query!(
@@ -655,12 +655,13 @@ async fn vitals(
 }
 
 async fn ensure_check_owned(db: &sqlx::PgPool, check_id: Uuid, project_id: Uuid) -> ApiResult<()> {
-  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
-  let owned: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2)")
-    .bind(check_id)
-    .bind(project_id)
-    .fetch_one(db)
-    .await?;
+  let owned = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM checks WHERE id = $1 AND project_id = $2) AS "exists!""#,
+    check_id,
+    project_id,
+  )
+  .fetch_one(db)
+  .await?;
   if !owned {
     return Err(ApiError::NotFound("check"));
   }
@@ -754,8 +755,8 @@ async fn accessibility_trends(
   let (_, _, id) = path;
   ensure_check_owned(&state.db, id, access.project_id).await?;
   let since = Utc::now() - query.window.span();
-  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
-  let rows = sqlx::query_as::<_, AccessibilityRunRow>(
+  let rows = sqlx::query_as!(
+    AccessibilityRunRow,
     "SELECT r.started_at, r.location_id, r.status, r.detail->'accessibility' AS audit
      FROM runs r
      JOIN checks c ON c.id = r.check_id
@@ -767,11 +768,11 @@ async fn accessibility_trends(
        AND r.detail ? 'accessibility'
      ORDER BY r.id
      LIMIT 2000",
+    id,
+    access.project_id,
+    since,
+    query.location,
   )
-  .bind(id)
-  .bind(access.project_id)
-  .bind(since)
-  .bind(query.location)
   .fetch_all(&state.db)
   .await?;
   let points = rows
@@ -897,37 +898,37 @@ async fn check_timings(
   let (_, _, id) = path;
   ensure_check_owned(&state.db, id, access.project_id).await?;
   let since = Utc::now() - query.window.span();
-  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
-  let rows = sqlx::query_as::<_, TimingHourRow>(
-    "SELECT date_trunc('hour', r.started_at) AS bucket,
-            count(*)::bigint AS samples,
-            count((r.detail->'timings'->>'dnsMs')::float8)::bigint AS dns_samples,
-            coalesce(sum((r.detail->'timings'->>'dnsMs')::float8), 0)::float8 AS dns_sum,
-            count((r.detail->'timings'->>'connectMs')::float8)::bigint AS connect_samples,
-            coalesce(sum((r.detail->'timings'->>'connectMs')::float8), 0)::float8 AS connect_sum,
-            count((r.detail->'timings'->>'tlsMs')::float8)::bigint AS tls_samples,
-            coalesce(sum((r.detail->'timings'->>'tlsMs')::float8), 0)::float8 AS tls_sum,
-            count((r.detail->'timings'->>'firstByteMs')::float8)::bigint AS first_byte_samples,
-            coalesce(sum((r.detail->'timings'->>'firstByteMs')::float8), 0)::float8 AS first_byte_sum,
-            count((r.detail->'timings'->>'downloadMs')::float8)::bigint AS download_samples,
-            coalesce(sum((r.detail->'timings'->>'downloadMs')::float8), 0)::float8 AS download_sum,
-            count((r.detail->'timings'->>'totalMs')::float8)::bigint AS total_samples,
-            coalesce(sum((r.detail->'timings'->>'totalMs')::float8), 0)::float8 AS total_sum
-     FROM runs r
-     JOIN checks c ON c.id = r.check_id
-     WHERE r.check_id = $1
-       AND c.project_id = $2
-       AND r.id >= uuid_floor($3::timestamptz - interval '1 day')
-       AND r.started_at >= $3
-       AND ($4::uuid IS NULL OR r.location_id = $4)
-       AND r.detail ? 'timings'
-     GROUP BY 1
-     ORDER BY 1",
+  let rows = sqlx::query_as!(
+    TimingHourRow,
+    r#"SELECT date_trunc('hour', r.started_at) AS "bucket!",
+              count(*)::bigint AS "samples!",
+              count((r.detail->'timings'->>'dnsMs')::float8)::bigint AS "dns_samples!",
+              coalesce(sum((r.detail->'timings'->>'dnsMs')::float8), 0)::float8 AS "dns_sum!",
+              count((r.detail->'timings'->>'connectMs')::float8)::bigint AS "connect_samples!",
+              coalesce(sum((r.detail->'timings'->>'connectMs')::float8), 0)::float8 AS "connect_sum!",
+              count((r.detail->'timings'->>'tlsMs')::float8)::bigint AS "tls_samples!",
+              coalesce(sum((r.detail->'timings'->>'tlsMs')::float8), 0)::float8 AS "tls_sum!",
+              count((r.detail->'timings'->>'firstByteMs')::float8)::bigint AS "first_byte_samples!",
+              coalesce(sum((r.detail->'timings'->>'firstByteMs')::float8), 0)::float8 AS "first_byte_sum!",
+              count((r.detail->'timings'->>'downloadMs')::float8)::bigint AS "download_samples!",
+              coalesce(sum((r.detail->'timings'->>'downloadMs')::float8), 0)::float8 AS "download_sum!",
+              count((r.detail->'timings'->>'totalMs')::float8)::bigint AS "total_samples!",
+              coalesce(sum((r.detail->'timings'->>'totalMs')::float8), 0)::float8 AS "total_sum!"
+       FROM runs r
+       JOIN checks c ON c.id = r.check_id
+       WHERE r.check_id = $1
+         AND c.project_id = $2
+         AND r.id >= uuid_floor($3::timestamptz - interval '1 day')
+         AND r.started_at >= $3
+         AND ($4::uuid IS NULL OR r.location_id = $4)
+         AND r.detail ? 'timings'
+       GROUP BY 1
+       ORDER BY 1"#,
+    id,
+    access.project_id,
+    since,
+    query.location,
   )
-  .bind(id)
-  .bind(access.project_id)
-  .bind(since)
-  .bind(query.location)
   .fetch_all(&state.db)
   .await?;
   Ok(Json(Page::all(aggregate_timings(&rows, query.window.step()))))
@@ -1150,11 +1151,11 @@ pub struct Usage {
   responses((status = 200, body = Usage)))]
 async fn usage(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Usage>> {
   let row = sqlx::query!(
-    r#"SELECT o.plan,
+    r#"SELECT coalesce(b.plan, 'free') AS "plan!",
               (SELECT count(*) FROM checks WHERE org_id = o.id) AS "checks!",
               (SELECT count(*) FROM checks WHERE org_id = o.id AND kind IN ('browser', 'performance')) AS "browser!",
               (SELECT count(*) FROM memberships WHERE org_id = o.id) AS "members!"
-       FROM organizations o WHERE o.id = $1"#,
+       FROM organizations o LEFT JOIN organization_billing b ON b.org_id = o.id WHERE o.id = $1"#,
     access.org_id
   )
   .fetch_one(&state.db)

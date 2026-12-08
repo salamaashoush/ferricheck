@@ -1,0 +1,102 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.status, i.opened_at, i.acknowledged_at, i.resolved_at,\n              i.check_id, c.name AS \"check_name?\", p.slug AS project_slug\n       FROM incidents i\n       JOIN projects p ON p.id = i.project_id\n       LEFT JOIN checks c ON c.id = i.check_id\n       WHERE i.org_id = $1\n         AND p.deleted_at IS NULL\n         AND ($2::uuid[] IS NULL OR i.project_id = ANY($2))\n         AND i.opened_at >= $3\n         AND i.resolution IS DISTINCT FROM 'not_an_incident'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "opened_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "opened_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "acknowledged_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "acknowledged_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "resolved_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "resolved_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "incidents",
+            "name": "check_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "check_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "project_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "735102cce1719c4f36d770a601ae53aef90ec66af8dd0e4e3dbe1214a909a9f7"
+}

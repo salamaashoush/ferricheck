@@ -212,7 +212,9 @@ impl Org {
 async fn set_plan(database_url: &str, slug: &str, plan: &str) -> anyhow::Result<()> {
   let pool = sqlx::PgPool::connect(database_url).await?;
   sqlx::query!(
-    "UPDATE organizations SET assigned_plan = nullif($1, 'free') WHERE slug = $2",
+    "INSERT INTO organization_billing (org_id, assigned_plan)
+     SELECT id, nullif($1, 'free') FROM organizations WHERE slug = $2
+     ON CONFLICT (org_id) DO UPDATE SET assigned_plan = EXCLUDED.assigned_plan",
     plan,
     slug
   )

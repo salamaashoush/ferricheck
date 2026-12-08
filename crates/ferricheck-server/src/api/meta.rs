@@ -28,8 +28,7 @@ pub struct MetaResponse {
   pub version: String,
   /// Commit SHA this build was produced from (`FERRICHECK_BUILD_SHA`), if set.
   pub build_sha: Option<String>,
-  /// `"cloud"` when built with the `cloud` feature and plans are enabled,
-  /// otherwise `"self_hosted"`.
+  /// `"cloud"` when `FERRICHECK_EDITION=cloud`, otherwise `"self_hosted"`.
   pub edition: &'static str,
   /// Whether Stripe billing is configured on this server.
   pub billing: bool,
@@ -52,13 +51,9 @@ pub struct MetaResponse {
 impl MetaResponse {
   #[must_use]
   pub fn from_state(state: &AppState, needs_setup: bool) -> Self {
-    let plans = state.config.plans_active();
-    let billing = cfg!(feature = "cloud") && state.billing.configured();
-    let edition = if cfg!(feature = "cloud") && (plans || billing) {
-      "cloud"
-    } else {
-      "self_hosted"
-    };
+    let plans = state.quotas.plans_active();
+    let billing = state.billing.configured();
+    let edition = state.config.edition.as_str();
     let signup = match state.config.signup {
       Signup::Open => "open",
       Signup::Invite => "invite",
@@ -98,8 +93,7 @@ impl MetaResponse {
   responses((status = 200, body = MetaResponse))
 )]
 async fn get_meta(State(state): State<AppState>) -> ApiResult<Json<MetaResponse>> {
-  // Static SQL with no user input
-  let needs_setup: bool = sqlx::query_scalar::<_, bool>("SELECT NOT EXISTS (SELECT 1 FROM users LIMIT 1)")
+  let needs_setup = sqlx::query_scalar!(r#"SELECT NOT EXISTS (SELECT 1 FROM users LIMIT 1) AS "needs_setup!""#)
     .fetch_one(&state.db)
     .await?;
   Ok(Json(MetaResponse::from_state(&state, needs_setup)))

@@ -45,7 +45,8 @@ pub struct Inner {
   /// in-process as a client of the API would. Weak, since the routes hold
   /// this state: a strong reference would be a cycle nothing ever drops.
   pub app: std::sync::OnceLock<std::sync::Weak<axum::Router>>,
-  pub billing: crate::billing::Billing,
+  pub quotas: crate::cloud::QuotaPolicy,
+  pub billing: crate::cloud::BillingPort,
   /// Paging by SMS and voice call, when Twilio is configured.
   pub twilio: Option<crate::phone::Twilio>,
   pub status_cache: crate::api::status::StatusCache,
@@ -105,7 +106,7 @@ impl AppState {
   /// Whether commercial plan limits are active on this server.
   #[must_use]
   pub fn plans_active(&self) -> bool {
-    self.config.plans_active()
+    self.quotas.plans_active()
   }
 
   /// Whether outbound email delivery is enabled on this server.
@@ -115,18 +116,15 @@ impl AppState {
   }
 
   /// The limits in force for an organization on `plan`: unrestricted
-  /// self-hosted limits when commercial plans are disabled, otherwise the
-  /// plan catalogue's limits.
+  /// self-hosted limits in `Edition::SelfHosted`, otherwise the plan
+  /// catalogue's limits in `Edition::Cloud`.
   #[must_use]
-  pub fn effective_limits(&self, plan: &str) -> crate::plans::Limits {
-    if self.plans_active() {
-      crate::plans::limits(plan)
-    } else {
-      crate::plans::unrestricted(self.config.retention_days)
-    }
+  pub fn effective_limits(&self, plan: &str) -> crate::cloud::Limits {
+    self.quotas.limits(plan)
   }
 
   pub fn with_pools(db: PgPool, background: PgPool, claims: PgPool, config: ServerConfig) -> anyhow::Result<Self> {
+    config.validate_edition()?;
     let crypto = Crypto::new(&config.secret_key, &config.secret_keys_previous)?;
     let keys = OrgKeys::new(db.clone(), crypto.clone());
     let storage = Storage::from_url(&config.storage)?;
@@ -135,9 +133,10 @@ impl AppState {
       .user_agent(concat!("ferricheck/", env!("CARGO_PKG_VERSION")))
       .timeout(std::time::Duration::from_secs(30))
       .build()?;
-    let egress = crate::egress::Egress::new(config.allow_private_egress)?;
+    let egress = crate::egress::Egress::with_policy(config.egress_policy())?;
+    let quotas = crate::cloud::QuotaPolicy::from_config(&config);
+    let billing = crate::cloud::BillingPort::from_config(http.clone(), &config);
     let ai = Ai::new(http.clone(), egress.clone(), db.clone(), keys.clone(), &config);
-    let billing = crate::billing::Billing::new(http.clone(), &config);
     let twilio = crate::phone::Twilio::from_config(http.clone(), &config.twilio);
     Ok(Self {
       db: db.clone(),
@@ -158,9 +157,10 @@ impl AppState {
         egress,
         ai,
         app: std::sync::OnceLock::new(),
+        quotas,
         billing,
         twilio,
-        status_cache: parking_lot::Mutex::default(),
+        status_cache: crate::api::status::StatusCache::default(),
         relay: crate::relay::Relay::new()?,
         ci_keys: crate::federation::KeyCache::default(),
         tunnels: crate::tunnel::Tunnels::default(),
@@ -176,8 +176,8 @@ mod tests {
 
   use super::AppState;
   use crate::api::meta::MetaResponse;
-  use crate::config::ServerConfig;
-  use crate::plans::{Allowance, Plan};
+  use crate::cloud::{Allowance, QuotaPolicy};
+  use crate::config::{Edition, ServerConfig};
 
   #[derive(Parser)]
   struct Wrapper {
@@ -204,11 +204,44 @@ mod tests {
     if !extra.contains(&"--stripe-secret-key") {
       config.stripe_secret_key = None;
     }
+    if !extra.contains(&"--stripe-webhook-secret") {
+      config.stripe_webhook_secret = None;
+    }
+    if !extra.contains(&"--stripe-pro-price") {
+      config.stripe_pro_price = None;
+    }
+    if !extra.contains(&"--stripe-pro-usage-price") {
+      config.stripe_pro_usage_price = None;
+    }
+    if !extra.contains(&"--stripe-team-price") {
+      config.stripe_team_price = None;
+    }
+    if !extra.contains(&"--stripe-team-usage-price") {
+      config.stripe_team_usage_price = None;
+    }
+    if !extra.contains(&"--stripe-agent-price") {
+      config.stripe_agent_price = None;
+    }
     if !extra.contains(&"--anthropic-api-key") {
       config.anthropic_api_key = None;
     }
-    if !extra.contains(&"--plans-enabled") {
-      config.plans_enabled = None;
+    if !extra.contains(&"--ai-api-key") {
+      config.ai_api_key = None;
+    }
+    if !extra.contains(&"--openai-api-key") {
+      config.openai_api_key = None;
+    }
+    if !extra.contains(&"--bedrock-bearer-token") {
+      config.bedrock_bearer_token = None;
+    }
+    if !extra.contains(&"--bedrock-access-key-id") {
+      config.bedrock_access_key_id = None;
+    }
+    if !extra.contains(&"--bedrock-secret-access-key") {
+      config.bedrock_secret_access_key = None;
+    }
+    if !extra.contains(&"--edition") {
+      config.edition = Edition::SelfHosted;
     }
     let pool = sqlx::PgPool::connect_lazy("postgres://unused/unused").unwrap();
     AppState::new(pool, config).unwrap()
@@ -216,13 +249,14 @@ mod tests {
 
   #[tokio::test]
   async fn effective_limits_switch_between_self_hosted_and_cloud() {
+    let free_cloud = QuotaPolicy::cloud(90).limits("free");
     let self_hosted = test_state(&["--retention-days", "180"]);
     let limits = self_hosted.effective_limits("free");
     assert_eq!(limits.retention_days, 180);
     assert_eq!(limits.trace, Allowance::Always);
     assert_eq!(limits.video, Allowance::Always);
     assert!(limits.max_custom_roles > 0);
-    assert!(limits.max_checks > Plan::Free.limits().max_checks);
+    assert!(limits.max_checks > free_cloud.max_checks);
 
     let meta = MetaResponse::from_state(&self_hosted, true);
     assert_eq!(meta.edition, "self_hosted");
@@ -233,18 +267,13 @@ mod tests {
     assert!(!meta.ai);
     assert!(!meta.phone_paging);
 
-    let cloud = test_state(&["--stripe-secret-key", "sk_live_test"]);
+    let cloud = test_state(&["--edition", "cloud"]);
     let cloud_limits = cloud.effective_limits("free");
     let cloud_meta = MetaResponse::from_state(&cloud, false);
-    if cfg!(feature = "cloud") {
-      assert_eq!(cloud_limits.max_checks, Plan::Free.limits().max_checks);
-      assert_eq!(cloud_limits.max_custom_roles, 0);
-      assert_eq!(cloud_meta.edition, "cloud");
-      assert!(cloud_meta.plans);
-    } else {
-      assert!(cloud_limits.max_checks > Plan::Free.limits().max_checks);
-      assert_eq!(cloud_meta.edition, "self_hosted");
-      assert!(!cloud_meta.plans);
-    }
+    assert_eq!(cloud_limits.max_checks, free_cloud.max_checks);
+    assert_eq!(cloud_limits.max_custom_roles, 0);
+    assert_eq!(cloud_meta.edition, "cloud");
+    assert!(cloud_meta.plans);
+    assert!(!cloud_meta.billing);
   }
 }

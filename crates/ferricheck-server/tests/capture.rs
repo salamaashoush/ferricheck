@@ -93,13 +93,7 @@ impl Stack {
     let plane = serve(app.router.clone()).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     // Every policy, every run's video included, is the largest plan's.
-    sqlx::query!(
-      "UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1",
-      org
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    common::assign_plan_by_slug(&pool, &org, "enterprise").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(common::run_runner(
@@ -328,7 +322,7 @@ test('shows the cart', async ({{ page }}) => {{
     let video_expires = |video: &Value| chrono::DateTime::parse_from_rfc3339(video["expiresAt"].as_str().unwrap()).unwrap();
     let trace = kept(retry, "trace")[0];
     let (video_days, artifact_days) = {
-      let limits = ferricheck_server::plans::limits("enterprise");
+      let limits = ferricheck_server::cloud::QuotaPolicy::cloud(90).limits("enterprise");
       (limits.video_days, limits.artifact_days)
     };
     assert!(video_days < artifact_days);
@@ -445,7 +439,11 @@ test('cart recovers', async ({{ page }}) => {{
       .body;
     let items = results["items"].as_array().unwrap();
     assert_eq!(items.len(), 3, "two tests, one retried: {results}");
-    let video_days = i64::from(ferricheck_server::plans::limits("enterprise").video_days);
+    let video_days = i64::from(
+      ferricheck_server::cloud::QuotaPolicy::cloud(90)
+        .limits("enterprise")
+        .video_days,
+    );
     for result in items {
       let videos: Vec<&Value> = result["artifacts"]
         .as_array()

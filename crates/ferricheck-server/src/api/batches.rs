@@ -175,12 +175,14 @@ async fn create_batch(
       "no enabled check matches, or none runs from those locations".to_owned(),
     ));
   }
-  crate::billing::meter::admit_queued(
-    &state,
-    access.org_id,
-    queued.iter().map(|job| (job.location_id, job.browser)),
-  )
-  .await?;
+  state
+    .billing
+    .admit_queued(
+      &state,
+      access.org_id,
+      queued.iter().map(|job| (job.location_id, job.browser)),
+    )
+    .await?;
   let runs = queued.len();
   let woken: BTreeSet<Uuid> = queued.into_iter().map(|job| job.location_id).collect();
   for location in woken {

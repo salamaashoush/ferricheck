@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(DISTINCT t.id) AS \"count!\"\n       FROM suite_units u\n       JOIN tests t ON t.id = ANY(u.tests)\n       WHERE u.suite_run_id = $1 AND t.id = ANY($2) AND t.project_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "398cec175025bd8823430cac1e0877b7fa62d968258b822796a17af312860959"
+}

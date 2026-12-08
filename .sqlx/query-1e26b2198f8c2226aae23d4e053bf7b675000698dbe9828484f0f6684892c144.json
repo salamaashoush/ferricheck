@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id\n     FROM slos s\n     JOIN projects p ON p.id = s.project_id\n     WHERE s.enabled\n       AND p.deleted_at IS NULL\n       AND coalesce(s.last_evaluated_at, '-infinity'::timestamptz) <= now() - interval '55 seconds'\n     ORDER BY coalesce(s.last_evaluated_at, '-infinity'::timestamptz), s.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1e26b2198f8c2226aae23d4e053bf7b675000698dbe9828484f0f6684892c144"
+}

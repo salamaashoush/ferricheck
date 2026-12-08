@@ -554,7 +554,7 @@ impl Driver {
       this.title,
       listed.join("\n")
     );
-    let key = crate::billing::agent::allowance(&self.state, self.org).await.ok()?;
+    let key = self.state.billing.agent_allowance(&self.state, self.org).await.ok()?;
     let answer = self
       .state
       .ai
@@ -579,7 +579,7 @@ impl Driver {
       self.finish(Over::Stopped, reason, &why).await?;
       return Ok(Next::Done);
     }
-    let key = match crate::billing::agent::allowance(&self.state, self.org).await {
+    let key = match self.state.billing.agent_allowance(&self.state, self.org).await {
       Ok(key) => key,
       Err(crate::ai::Error::RateLimited { retry_after, .. }) => {
         return Ok(Next::Wait(Duration::from_secs(retry_after.max(1))));
@@ -1764,10 +1764,16 @@ pub(super) async fn open_session(
   tunnel_id: Option<Uuid>,
   options: &super::AgentSessionOptions,
 ) -> Result<Uuid, Refused> {
-  let longest = sqlx::query_scalar!("SELECT plan FROM organizations WHERE slug = $1", org)
-    .fetch_one(&state.db)
-    .await
-    .map_or(3600, |plan| state.effective_limits(&plan).max_session_seconds);
+  let longest = sqlx::query_scalar!(
+    r#"SELECT coalesce(b.plan, 'free') AS "plan!"
+       FROM organizations o
+       LEFT JOIN organization_billing b ON b.org_id = o.id
+       WHERE o.slug = $1"#,
+    org
+  )
+  .fetch_one(&state.db)
+  .await
+  .map_or(3600, |plan| state.effective_limits(&plan).max_session_seconds);
   let max_seconds = u32::try_from(seconds).unwrap_or(1800).saturating_add(300).min(longest);
   let idle = 600.min(max_seconds.saturating_sub(1)).max(1);
   let body = build_session_body(location, url, max_seconds, idle, tunnel_id, options);

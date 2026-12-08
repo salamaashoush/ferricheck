@@ -36,6 +36,9 @@ const MADE: &[&str] = &[
   "browser-profiles",
   "roles",
   "audit-destinations",
+  "slos",
+  "change-events",
+  "sources",
 ];
 
 /// The rest, given an id no one has: a refusal there still shows the route
@@ -115,14 +118,11 @@ async fn made(app: &TestApp, cookie: &str, path: &str, body: Value) -> String {
 
 /// Lets `slug` have everything only the Enterprise plan carries.
 async fn enterprise(app: &TestApp, slug: &str) {
-  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
-    .bind(slug)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, slug, "enterprise").await;
 }
 
 /// Globex, with one of each resource `MADE` names.
+#[allow(clippy::too_many_lines, reason = "fixture builder covering every API resource kind")]
 async fn victim(app: &TestApp) -> Victim {
   let (cookie, slug) = app.signup("salama+globex@example.com", "Globex").await;
   enterprise(app, &slug).await;
@@ -207,10 +207,30 @@ async fn victim(app: &TestApp) -> Victim {
       json!({ "name": "SIEM", "secret": "hec-token",
               "config": { "kind": "splunk", "url": "https://splunk.example.com:8088" } }),
     ),
+    (
+      "slos",
+      &project,
+      json!({ "name": "API Availability", "targetPct": 99.9 }),
+    ),
+    (
+      "change-events",
+      &project,
+      json!({ "kind": "deploy", "title": "Release v1.0.0" }),
+    ),
   ];
   for (kind, under, body) in rest {
     ids.insert(kind, made(app, &cookie, &format!("{under}/{kind}"), body).await);
   }
+  ids.insert(
+    "sources",
+    made(
+      app,
+      &cookie,
+      &format!("{project}/change-events/sources"),
+      json!({ "name": "GitHub", "provider": "github" }),
+    )
+    .await,
+  );
   ids.insert("channels", channel);
   Victim { slug, ids }
 }

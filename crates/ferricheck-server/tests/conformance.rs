@@ -206,13 +206,7 @@ impl Stack {
     let plane = serve(app.router.clone()).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     // Video and every-run captures are paid.
-    sqlx::query!(
-      "UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1",
-      org
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    common::assign_plan_by_slug(&pool, &org, "enterprise").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let shutdown = CancellationToken::new();
     let runner = tokio::spawn(common::run_runner(

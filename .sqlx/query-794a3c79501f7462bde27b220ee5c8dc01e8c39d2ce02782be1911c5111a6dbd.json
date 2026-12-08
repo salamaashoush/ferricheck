@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notifications\n     SET status = 'not_sent',\n         response_excerpt = 'resolved before it went out'\n     WHERE org_id = $1\n       AND event = 'slo.burn_rate.firing'\n       AND status = 'pending'\n       AND attempts = 0\n       AND next_attempt_at > now()\n       AND payload->'data'->>'sloId' = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "794a3c79501f7462bde27b220ee5c8dc01e8c39d2ce02782be1911c5111a6dbd"
+}

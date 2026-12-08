@@ -259,77 +259,6 @@ async fn crud_credential_guard_encryption_and_dek_rotation(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn legacy_anthropic_key_interoperates_with_ai_provider(pool: PgPool) {
-  let app = TestApp::new(pool);
-  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-  let id = org_id(&app, &org).await;
-  let legacy_path = format!("/api/v1/orgs/{org}/anthropic-key");
-  let ai_path = format!("/api/v1/orgs/{org}/ai-provider");
-
-  // Store via legacy endpoint.
-  let key = "sk-ant-api03-Legacy-00000000000000000000abcd";
-  let set_legacy = app
-    .request(Method::PUT, &legacy_path, Some(&cookie), Some(json!({ "key": key })))
-    .await;
-  assert_eq!(set_legacy.status, StatusCode::OK, "{}", set_legacy.body);
-
-  // Visible through GET /ai-provider.
-  let read = app.get(&ai_path, &cookie).await;
-  assert_eq!(read.status, StatusCode::OK, "{}", read.body);
-  assert_eq!(read.body["source"], "organization");
-  assert_eq!(read.body["provider"], "anthropic");
-  assert_eq!(read.body["authMode"], "api_key");
-  assert_eq!(read.body["hasCredentials"], true);
-  assert_eq!(read.body["credentialHint"], "abcd");
-
-  // Updating Anthropic model via PUT /ai-provider preserves and migrates legacy key,
-  // clearing organizations.anthropic_key in the same transaction.
-  let migrated = app
-    .request(
-      Method::PUT,
-      &ai_path,
-      Some(&cookie),
-      Some(json!({
-        "provider": "anthropic",
-        "authMode": "api_key",
-        "model": "claude-opus-5-5"
-      })),
-    )
-    .await;
-  assert_eq!(migrated.status, StatusCode::OK, "{}", migrated.body);
-  assert_eq!(migrated.body["model"], "claude-opus-5-5");
-  assert_eq!(migrated.body["credentialHint"], "abcd");
-
-  let legacy_col: Option<Vec<u8>> = sqlx::query_scalar("SELECT anthropic_key FROM organizations WHERE id = $1")
-    .bind(id)
-    .fetch_one(&app.state.db)
-    .await
-    .unwrap();
-  assert!(
-    legacy_col.is_none(),
-    "legacy column must be cleared when org_ai_config is written"
-  );
-
-  // Legacy GET /anthropic-key still sees the Anthropic provider.
-  let legacy_get = app.get(&legacy_path, &cookie).await;
-  assert_eq!(legacy_get.body["set"], true);
-  assert_eq!(legacy_get.body["hint"], "abcd");
-
-  // Legacy DELETE /anthropic-key deletes the Anthropic org_ai_config row.
-  let legacy_del = app.request(Method::DELETE, &legacy_path, Some(&cookie), None).await;
-  assert_eq!(legacy_del.status, StatusCode::NO_CONTENT);
-  assert_eq!(app.get(&ai_path, &cookie).await.body["source"], "none");
-
-  // Setting via legacy again and deleting via DELETE /ai-provider clears legacy too.
-  let _ = app
-    .request(Method::PUT, &legacy_path, Some(&cookie), Some(json!({ "key": key })))
-    .await;
-  let ai_del = app.request(Method::DELETE, &ai_path, Some(&cookie), None).await;
-  assert_eq!(ai_del.status, StatusCode::NO_CONTENT);
-  assert_eq!(app.get(&legacy_path, &cookie).await.body["set"], false);
-}
-
-#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn own_provider_bypasses_metering_and_keyless_ollama_records_zero_cost(pool: PgPool) {
   use ferricheck_server::ai::{Caller, Feature, Recorded};
 
@@ -338,6 +267,10 @@ async fn own_provider_bypasses_metering_and_keyless_ollama_records_zero_cost(poo
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let id = org_id(&app, &org).await;
   let path = format!("/api/v1/orgs/{org}/ai-provider");
+
+  // Legacy /anthropic-key endpoint is gone in v0.1.0 (consolidated onto /ai-provider).
+  let legacy = app.get(&format!("/api/v1/orgs/{org}/anthropic-key"), &cookie).await;
+  assert_eq!(legacy.status, StatusCode::NOT_FOUND);
 
   // Configure keyless local Ollama.
   let saved = app
@@ -357,7 +290,7 @@ async fn own_provider_bypasses_metering_and_keyless_ollama_records_zero_cost(poo
   assert_eq!(saved.body["hasCredentials"], false);
 
   // Key bypasses billing and marks own = true.
-  let own = ferricheck_server::billing::agent::credit(&app.state, id).await.unwrap();
+  let own = app.state.billing.agent_credit(&app.state, id).await.unwrap();
   assert!(own.own);
   assert!(own.billed.is_none());
   assert!(own.client.uses_egress(), "custom baseUrl must use Egress transport");
@@ -603,7 +536,6 @@ async fn base_url_change_requires_fresh_credentials_on_put_and_test(pool: PgPool
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let path = format!("/api/v1/orgs/{org}/ai-provider");
   let test_path = format!("/api/v1/orgs/{org}/ai-provider/test");
-  let legacy_path = format!("/api/v1/orgs/{org}/anthropic-key");
 
   // Store OpenAI credentials on the default official endpoint (baseUrl = None).
   let saved = app
@@ -649,45 +581,6 @@ async fn base_url_change_requires_fresh_credentials_on_put_and_test(pool: PgPool
       test_hijack.body
     );
   }
-
-  // Legacy /anthropic-key also refuses custom baseUrl without fresh credentials.
-  assert_eq!(
-    app.request(Method::DELETE, &path, Some(&cookie), None).await.status,
-    StatusCode::NO_CONTENT
-  );
-  assert_eq!(
-    app
-      .request(
-        Method::PUT,
-        &legacy_path,
-        Some(&cookie),
-        Some(json!({ "key": "sk-ant-api03-Legacy-00000000000000000000abcd" })),
-      )
-      .await
-      .status,
-    StatusCode::OK
-  );
-  let legacy_put = app
-    .request(
-      Method::PUT,
-      &path,
-      Some(&cookie),
-      Some(json!({ "provider": "anthropic", "authMode": "api_key", "baseUrl": attacker_url })),
-    )
-    .await;
-  assert_eq!(
-    legacy_put.status,
-    StatusCode::UNPROCESSABLE_ENTITY,
-    "{}",
-    legacy_put.body
-  );
-  let legacy_test = app.post(&test_path, &cookie, json!({ "baseUrl": attacker_url })).await;
-  assert_eq!(
-    legacy_test.status,
-    StatusCode::UNPROCESSABLE_ENTITY,
-    "{}",
-    legacy_test.body
-  );
   assert_eq!(
     attacker_hits.load(Ordering::SeqCst),
     0,

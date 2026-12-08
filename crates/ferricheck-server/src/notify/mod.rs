@@ -566,22 +566,20 @@ async fn slo_message(
   created_at: chrono::DateTime<chrono::Utc>,
   payload: &Value,
 ) -> anyhow::Result<Message> {
-  let organization: (String, String) = sqlx::query_as("SELECT name, slug FROM organizations WHERE id = $1")
-    .bind(org)
+  let org_row = sqlx::query!("SELECT name, slug FROM organizations WHERE id = $1", org)
     .fetch_one(&state.db)
     .await?;
+  let organization = (org_row.name, org_row.slug);
   let data = payload.get("data").unwrap_or(payload);
   let project_id = data
     .get("projectId")
     .and_then(Value::as_str)
     .and_then(|s| Uuid::parse_str(s).ok());
-  let project: Option<(String, String)> = match project_id {
-    Some(id) => {
-      sqlx::query_as("SELECT name, slug FROM projects WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await?
-    },
+  let project = match project_id {
+    Some(id) => sqlx::query!("SELECT name, slug FROM projects WHERE id = $1", id)
+      .fetch_optional(&state.db)
+      .await?
+      .map(|row| (row.name, row.slug)),
     None => None,
   };
   Ok(build_slo_message(
@@ -848,7 +846,7 @@ async fn export_otlp(state: &AppState, org: Uuid, body: &Value, signal: OtlpSign
     OtlpSignal::Traces => otlp::traces_url(&endpoint),
     OtlpSignal::Metrics => otlp::metrics_url(&endpoint),
   };
-  crate::egress::check_url(&url, state.config.allow_private_egress).map_err(|e| failed(&e))?;
+  state.egress.check_url(&url).map_err(|e| failed(&e))?;
   let send_result = match signal {
     OtlpSignal::Traces => otlp::send(&state.egress, &endpoint, &headers, body).await,
     OtlpSignal::Metrics => otlp::send_metrics(&state.egress, &endpoint, &headers, body).await,
@@ -865,7 +863,7 @@ async fn ping_operator(state: &AppState) -> Result<Receipt, Failure> {
   let Some(url) = &state.config.operator_heartbeat_url else {
     return Ok(Receipt::skipped("FERRICHECK_OPERATOR_HEARTBEAT_URL is not set"));
   };
-  crate::egress::check_url(url.as_str(), state.config.allow_private_egress).map_err(|e| failed(&e))?;
+  state.egress.check_url(url.as_str()).map_err(|e| failed(&e))?;
   let started = std::time::Instant::now();
   let response = state.egress.get(url.clone()).send().await.map_err(|e| failed(&e))?;
   let status = response.status();
@@ -893,7 +891,7 @@ async fn ping_operator(state: &AppState) -> Result<Receipt, Failure> {
 /// Delivers after checking a customer-supplied URL against egress rules.
 pub async fn send_checked(state: &AppState, config: &ChannelConfig, envelope: &Envelope) -> Result<Receipt, Failure> {
   if let Some(url) = config.url() {
-    crate::egress::check_url(url, state.config.allow_private_egress).map_err(|message| Failure {
+    state.egress.check_url(url).map_err(|message| Failure {
       receipt: Receipt::default(),
       message,
       gone: false,
@@ -977,7 +975,7 @@ async fn push_person(state: &AppState, user: Uuid, message: &Message) -> Result<
   let mut last = Err(failed(&"no push was sent"));
   for subscription in subscriptions {
     let attempt = async {
-      crate::egress::check_url(&subscription.endpoint, state.config.allow_private_egress).map_err(|m| failed(&m))?;
+      state.egress.check_url(&subscription.endpoint).map_err(|m| failed(&m))?;
       let keys: push::Keys = state
         .crypto
         .open_json(crate::crypto::Purpose::PushSubscription, &subscription.keys)

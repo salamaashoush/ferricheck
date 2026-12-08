@@ -7,8 +7,8 @@ pub mod ai;
 pub mod api;
 pub mod audit_stream;
 pub mod auth;
-pub mod billing;
 pub mod bot_auth;
+pub mod cloud;
 pub mod config;
 pub mod crypto;
 pub mod data_migrations;
@@ -31,7 +31,6 @@ pub mod oauth_client;
 pub mod oidc;
 pub mod oncall;
 pub mod phone;
-pub mod plans;
 pub mod relay;
 pub mod resource;
 pub mod saml;
@@ -301,6 +300,7 @@ pub async fn serve(
   metrics: Option<metrics_exporter_prometheus::PrometheusHandle>,
   listening: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> anyhow::Result<()> {
+  config.validate_edition()?;
   let unbounded = connect_unbounded(&config).await?;
   migrate(&unbounded).await?;
   let pool = connect(&config).await?;
@@ -340,6 +340,30 @@ pub async fn serve(
     ),
     _ => {},
   }
+  tracing::info!(
+    edition = config.edition.cli_str(),
+    billing = if state.billing.configured() {
+      "stripe"
+    } else if state.billing.is_active() {
+      "unmetered"
+    } else {
+      "disabled"
+    },
+    signup = match config.signup {
+      config::Signup::Open => "open",
+      config::Signup::Invite => "invite",
+    },
+    email = if state.mailer.configured() { "smtp" } else { "off" },
+    ai_provider = state.ai.server_provider().map_or("none", |p| p.as_str()),
+    role = match config.role {
+      config::Role::All => "all",
+      config::Role::Api => "api",
+    },
+    api_pool = config.database_pool,
+    background_pool = config.database_background_pool,
+    claim_pool = config.database_claim_pool,
+    "ferricheck control plane configured"
+  );
   let app = api::router(state, metrics);
   tokio::spawn({
     let shutdown = shutdown.clone();
@@ -380,7 +404,12 @@ pub async fn serve(
 /// scale and answer requests apart from it. It migrates nothing and runs
 /// no background loop: a replica (`serve`) owns the schema and the loops,
 /// and must have migrated the database first.
-pub async fn gateway(config: ServerConfig, listening: Option<tokio::sync::oneshot::Sender<()>>) -> anyhow::Result<()> {
+pub async fn gateway(
+  config: ServerConfig,
+  metrics: Option<metrics_exporter_prometheus::PrometheusHandle>,
+  listening: Option<tokio::sync::oneshot::Sender<()>>,
+) -> anyhow::Result<()> {
+  config.validate_edition()?;
   let pool = connect(&config).await?;
   let ours = MIGRATOR.iter().map(|m| m.version).max().unwrap_or_default();
   let applied = sqlx::query_scalar!(r#"SELECT max(version) AS "version!" FROM _sqlx_migrations"#)
@@ -393,9 +422,32 @@ pub async fn gateway(config: ServerConfig, listening: Option<tokio::sync::onesho
   );
   let background = connect_background(&config).await?;
   let state = AppState::with_pools(pool.clone(), background, pool, config.clone())?;
-  let background_tasks = engine::spawn_hub(&state.background());
+  let mut background_tasks = engine::spawn_gateway_hub(&state.background());
   let shutdown = state.shutdown.clone();
-  let app = api::gateway_router(state);
+  match (&metrics, config.metrics_bind) {
+    (Some(handle), Some(address)) => {
+      let metrics_app =
+        api::health::metrics_router(handle.clone(), config.metrics_token.clone()).with_state(state.clone());
+      let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .with_context(|| format!("binding {address} for metrics"))?
+        .tap_io(|stream| {
+          let _ = stream.set_nodelay(true);
+        });
+      tracing::info!(%address, "serving gateway /metrics");
+      let stop = shutdown.clone();
+      background_tasks.spawn("metrics_server", async move {
+        let _ = axum::serve(listener, metrics_app)
+          .with_graceful_shutdown(stop.cancelled_owned())
+          .await;
+      });
+    },
+    (Some(_), None) if config.metrics_token.is_none() => tracing::info!(
+      "/metrics is not served: set FERRICHECK_METRICS_TOKEN, or FERRICHECK_METRICS_BIND for an address of its own"
+    ),
+    _ => {},
+  }
+  let app = api::gateway_router(state, metrics);
   tokio::spawn({
     let shutdown = shutdown.clone();
     async move {

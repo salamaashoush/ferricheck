@@ -1,0 +1,295 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.name,c.kind,c.project_id,c.retries,c.degraded_ms,c.failure_threshold,c.recovery_threshold,\nc.retry_delay_seconds,c.retry_backoff,c.retry_elsewhere,c.location_quorum,c.muted_until,c.version,c.severity,\ncoalesce(b.plan,'free') AS \"plan!\",o.slug AS org_slug,p.name AS project,p.slug AS project_slug,o.artifact_retention_days,o.video_retention_days,\n(ob.otlp_endpoint IS NOT NULL) AS \"otlp!\",\ncoalesce(ob.otlp_export_metrics,false) AS \"otlp_export_metrics!\",\ncoalesce(ob.otlp_export_step_spans,true) AS \"otlp_export_step_spans!\",\nEXISTS(SELECT 1 FROM maintenance_windows w WHERE w.org_id=c.org_id AND w.starts_at<=now()\n AND maintenance_active(w,now()) AND maintenance_covers(w,c.project_id,c.id,c.tags)) AS \"in_maintenance!\",\n($3::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM runs r WHERE r.id=$3\n AND (r.status='failed' OR (r.status='error' AND coalesce(r.error_cause,'check')='check')))) AS \"previous_failed!\",\nuuidv7() AS \"run_id!\"\nFROM checks c JOIN organizations o ON o.id=c.org_id LEFT JOIN organization_billing b ON b.org_id=o.id JOIN projects p ON p.id=c.project_id\nLEFT JOIN org_observability ob ON ob.org_id=c.org_id\nWHERE c.id=$1 AND c.org_id=$2 FOR SHARE OF c",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "retries",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retries"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "degraded_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "degraded_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "failure_threshold",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "failure_threshold"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "recovery_threshold",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "recovery_threshold"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "retry_delay_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_delay_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "retry_backoff",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_backoff"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "retry_elsewhere",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "retry_elsewhere"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "location_quorum",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "location_quorum"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "muted_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "muted_until"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "severity",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "severity"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "plan!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "org_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "project",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "project_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "artifact_retention_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "artifact_retention_days"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "video_retention_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "video_retention_days"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "otlp!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 21,
+        "name": "otlp_export_metrics!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 22,
+        "name": "otlp_export_step_spans!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 23,
+        "name": "in_maintenance!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 24,
+        "name": "previous_failed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 25,
+        "name": "run_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a6a0279a5f00875b82d999f8d9cdfe0f8a34f7ac06b1ab920b108653dd17c154"
+}

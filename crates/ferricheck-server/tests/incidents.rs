@@ -26,11 +26,7 @@ impl Org {
     let app = TestApp::new(pool);
     let (owner, slug) = app.signup("salama@example.com", "Acme").await;
     // Some checks here run from two locations, past Free's one.
-    sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
-      .bind(&slug)
-      .execute(&app.state.db)
-      .await
-      .unwrap();
+    common::assign_plan_by_slug(&app.state.db, &slug, "team").await;
     let id = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
       .bind(&slug)
       .fetch_one(&app.state.db)
@@ -457,7 +453,7 @@ async fn page_with(org: &Org, checks: &[Uuid], mode: &str) -> (String, String, S
 }
 
 async fn public(org: &Org, slug: &str) -> Value {
-  org.app.state.status_cache.lock().clear();
+  org.app.state.status_cache.clear();
   let response = org
     .app
     .request(Method::GET, &format!("/api/v1/public/status/{slug}"), None, None)
@@ -1018,7 +1014,7 @@ async fn attaching_needs_respond_rights_in_the_parents_project(pool: PgPool) {
 }
 
 async fn by_host(org: &Org, host: &str) -> common::Response {
-  org.app.state.status_cache.lock().clear();
+  org.app.state.status_cache.clear();
   org
     .app
     .request(Method::GET, &format!("/api/v1/public/status/~{host}"), None, None)

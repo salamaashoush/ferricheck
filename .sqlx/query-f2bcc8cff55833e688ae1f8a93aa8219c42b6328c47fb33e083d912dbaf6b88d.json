@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO test_mutes (test_id, org_id, reason, until, muted_by, api_key_id, by_name)\n     SELECT t.id, $2, $3, $4, $5, $6,\n            coalesce((SELECT name FROM users WHERE id = $5), (SELECT name FROM api_keys WHERE id = $6))\n     FROM tests t\n     WHERE t.id = ANY($1) AND t.project_id = $7 AND t.source = $8 AND t.check_id IS NULL\n     ON CONFLICT (test_id) DO UPDATE\n       SET reason = EXCLUDED.reason,\n           until = EXCLUDED.until,\n           muted_by = EXCLUDED.muted_by,\n           api_key_id = EXCLUDED.api_key_id,\n           by_name = EXCLUDED.by_name,\n           created_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f2bcc8cff55833e688ae1f8a93aa8219c42b6328c47fb33e083d912dbaf6b88d"
+}

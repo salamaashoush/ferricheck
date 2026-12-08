@@ -19,12 +19,12 @@ use crate::api::check_edits::record_version;
 use crate::api::locations::{refuse_paused, refuse_unusable};
 use crate::api::types::{ProjectFacet, non_empty};
 use crate::auth::{OrgAccess, ProjectAccess, Within};
+use crate::cloud::plans;
 use crate::engine::record::CONTROL_PLANE_LOCATION;
 use crate::error::{ApiError, ApiResult};
 use crate::events::EventKind;
 use crate::events::{publish, wake_location};
 use crate::extract::{Json, Path, Query};
-use crate::plans;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -550,8 +550,8 @@ async fn populate_recent_runs(db: &sqlx::PgPool, checks: &mut [Check]) -> ApiRes
   }
   let ids: Vec<Uuid> = checks.iter().map(|check| check.id).collect();
   let floor = crate::engine::history::uuid_floor(Utc::now() - chrono::Duration::days(30));
-  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
-  let rows = sqlx::query_as::<_, RecentRunRow>(
+  let rows = sqlx::query_as!(
+    RecentRunRow,
     "SELECT check_id, id, status, duration_ms, started_at
      FROM (
        SELECT check_id, id, status, duration_ms, started_at,
@@ -561,9 +561,9 @@ async fn populate_recent_runs(db: &sqlx::PgPool, checks: &mut [Check]) -> ApiRes
      ) t
      WHERE rn <= 20
      ORDER BY check_id, id ASC",
+    &ids,
+    floor,
   )
-  .bind(&ids)
-  .bind(floor)
   .fetch_all(db)
   .await?;
   let mut by_check: rustc_hash::FxHashMap<Uuid, Vec<RecentRunSummary>> = rustc_hash::FxHashMap::default();
@@ -1776,12 +1776,14 @@ async fn run_now(
   )
   .fetch_all(&mut *tx)
   .await?;
-  crate::billing::meter::admit_queued(
-    &state,
-    access.org_id,
-    jobs.iter().map(|job| (job.location_id, job.browser)),
-  )
-  .await?;
+  state
+    .billing
+    .admit_queued(
+      &state,
+      access.org_id,
+      jobs.iter().map(|job| (job.location_id, job.browser)),
+    )
+    .await?;
   if jobs.is_empty() {
     refuse_paused(&mut *tx, &at).await?;
   }
@@ -2055,7 +2057,7 @@ pub async fn enqueue_trial(state: &AppState, org: Uuid, trial: Trial<'_>) -> Api
   } = trial;
   refuse_unusable(&state.db, project, &[location], "locationId", true).await?;
   if config.kind().uses_browser() {
-    crate::billing::meter::admit_browser(state, org, location).await?;
+    state.billing.admit_browser(state, org, location).await?;
   }
   let default_timeout = if config.kind().uses_browser() { 60_000 } else { 10_000 };
   let mut payload = json!({

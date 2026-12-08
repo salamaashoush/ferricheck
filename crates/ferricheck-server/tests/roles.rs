@@ -16,11 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 async fn enterprise(app: &TestApp, org: &str) {
-  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
-    .bind(org)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, org, "enterprise").await;
 }
 
 /// Someone with an organization of their own, added to `org` as a viewer.

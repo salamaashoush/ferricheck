@@ -457,7 +457,7 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
   let row = sqlx::query_as!(
     KeyRow,
     r#"SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS "custom_org?", cr.project_actions AS "custom_project?",
-              k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
+              k.last_used_at, coalesce(b.plan, 'free') AS "plan!", k.oidc_claims, k.agent_run_id,
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
               ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
@@ -469,6 +469,7 @@ async fn api_key(state: &AppState, token: &str) -> Result<(Actor, Vec<(String, Q
               END AS "live_projects: Vec<Uuid>"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN organization_billing b ON b.org_id = o.id
        LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
        LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (
          SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)
@@ -489,13 +490,14 @@ async fn agent_key(state: &AppState, key: Uuid) -> Result<(Actor, Vec<(String, Q
   let row = sqlx::query_as!(
     KeyRow,
     r#"SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS "custom_org?", cr.project_actions AS "custom_project?",
-              k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
+              k.last_used_at, coalesce(b.plan, 'free') AS "plan!", k.oidc_claims, k.agent_run_id,
               NULL::uuid AS "policy_id?", NULL::text AS "provider?", NULL::uuid AS "policy_project?",
               NULL::text[] AS "policy_scopes?", NULL::uuid[] AS "policy_environments?",
               NULL::jsonb AS "policy_conditions?",
               NULL::uuid[] AS "live_projects: Vec<Uuid>"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN organization_billing b ON b.org_id = o.id
        LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
        WHERE k.id = $1 AND k.agent_run_id IS NOT NULL AND k.revoked_at IS NULL
          AND (k.expires_at IS NULL OR k.expires_at > now())"#,
@@ -523,7 +525,7 @@ async fn key_now(state: &AppState, org: Uuid, key: Uuid) -> Result<Option<Actor>
   let row = sqlx::query_as!(
     KeyRow,
     r#"SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS "custom_org?", cr.project_actions AS "custom_project?",
-              k.last_used_at, o.plan, k.oidc_claims, k.agent_run_id,
+              k.last_used_at, coalesce(b.plan, 'free') AS "plan!", k.oidc_claims, k.agent_run_id,
               p.id AS "policy_id?", p.provider AS "provider?", p.project_id AS "policy_project?",
               p.scopes AS "policy_scopes?",
               ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS "policy_environments?",
@@ -535,6 +537,7 @@ async fn key_now(state: &AppState, org: Uuid, key: Uuid) -> Result<Option<Actor>
               END AS "live_projects: Vec<Uuid>"
        FROM api_keys k
        JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN organization_billing b ON b.org_id = o.id
        LEFT JOIN org_roles cr ON cr.id = k.custom_role_id
        LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (
          SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)
@@ -804,10 +807,9 @@ impl Holder {
       extra: Vec<String>,
     }
 
-    // Static SQL with bound parameters; enforces organizations.require_mfa on
-    // long-lived connections consistently with `person_access`.
-    let row: PersonStandingRow = sqlx::query_as(
-      "WITH groups AS (
+    let row = sqlx::query_as!(
+      PersonStandingRow,
+      r#"WITH groups AS (
            SELECT g AS name FROM sso_identities i, unnest(i.groups) g WHERE i.org_id = $1 AND i.user_id = $2
            UNION
            SELECT sg.display_name FROM scim_groups sg JOIN scim_group_members gm ON gm.group_id = sg.id
@@ -826,32 +828,32 @@ impl Holder {
          )
          SELECT (SELECT m.role FROM memberships m JOIN organizations o ON o.id = m.org_id
                  WHERE m.org_id = $1 AND m.user_id = $2 AND m.suspended_at IS NULL
-                   AND o.deletion_requested_at IS NULL) AS role,
+                   AND o.deletion_requested_at IS NULL) AS "role?",
                 coalesce((SELECT o.require_mfa FROM organizations o
-                          WHERE o.id = $1 AND o.deletion_requested_at IS NULL), false) AS require_mfa,
-                ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE id = $4 AND expires_at > now())) AS live,
-                (SELECT s.method FROM sessions s WHERE s.id = $4 AND s.expires_at > now()) AS session_method,
-                (SELECT s.sso_org_id FROM sessions s WHERE s.id = $4 AND s.expires_at > now()) AS session_sso_org,
+                          WHERE o.id = $1 AND o.deletion_requested_at IS NULL), false) AS "require_mfa!",
+                ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM sessions WHERE id = $4 AND expires_at > now())) AS "live!",
+                (SELECT s.method FROM sessions s WHERE s.id = $4 AND s.expires_at > now()) AS "session_method?",
+                (SELECT s.sso_org_id FROM sessions s WHERE s.id = $4 AND s.expires_at > now()) AS "session_sso_org?",
                 coalesce((SELECT s.second_factor FROM sessions s WHERE s.id = $4 AND s.expires_at > now()), false)
-                  AS session_second_factor,
+                  AS "session_second_factor!",
                 ($4::uuid IS NULL AND EXISTS (
                   SELECT 1 FROM sessions s
                   WHERE s.user_id = $2 AND s.expires_at > now()
                     AND (s.second_factor OR (s.method = 'sso' AND s.sso_org_id = $1))
-                )) AS has_mfa_session,
-                org_network_admits($1, $5::text::inet) AS admits,
+                )) AS "has_mfa_session!",
+                org_network_admits($1, $5::text::inet) AS "admits!",
                 (SELECT p.default_access FROM projects p WHERE p.id = $3 AND p.org_id = $1 AND p.deleted_at IS NULL)
-                  AS default_access,
-                coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.project_actions) a), '{}') AS custom,
-                coalesce((SELECT array_agg(role) FROM here), '{}') AS roles,
-                coalesce((SELECT array_agg(group_name) FROM here), '{}') AS groups,
-                coalesce((SELECT array_agg(extra) FROM here), '{}') AS extra",
+                  AS "default_access?",
+                coalesce((SELECT array_agg(DISTINCT a) FROM held, unnest(held.project_actions) a), '{}') AS "custom!",
+                coalesce((SELECT array_agg(role) FROM here), '{}') AS "roles!",
+                coalesce((SELECT array_agg(group_name) FROM here), '{}') AS "groups!",
+                coalesce((SELECT array_agg(extra) FROM here), '{}') AS "extra!""#,
+      self.org,
+      user,
+      self.project,
+      self.session,
+      address,
     )
-    .bind(self.org)
-    .bind(user)
-    .bind(self.project)
-    .bind(self.session)
-    .bind(address)
     .fetch_one(&state.db)
     .await?;
     if !row.live
@@ -1315,11 +1317,12 @@ pub async fn agent_standings(state: &AppState, actor: &Actor, slug: Option<&str>
     return Ok(Vec::new());
   };
   let rows = sqlx::query!(
-    r#"SELECT o.id, o.slug, o.name, o.plan, o.require_mfa, o.members_create_projects, o.agents_allowed,
+    r#"SELECT o.id, o.slug, o.name, coalesce(b.plan, 'free') AS "plan!", o.require_mfa, o.members_create_projects, o.agents_allowed,
               o.agent_scopes, o.agent_clients_limited, o.agent_client_hosts, o.agent_client_ids,
               m.role, go.scopes, go.project_id
        FROM oauth_grant_orgs go
        JOIN organizations o ON o.id = go.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN organization_billing b ON b.org_id = o.id
        JOIN memberships m ON m.org_id = go.org_id AND m.user_id = go.user_id AND m.suspended_at IS NULL
        WHERE go.grant_id = $1 AND ($2::text IS NULL OR o.slug = $2)
        ORDER BY o.name"#,

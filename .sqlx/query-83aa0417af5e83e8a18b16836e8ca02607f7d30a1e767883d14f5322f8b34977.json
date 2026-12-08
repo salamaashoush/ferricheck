@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT browser_blocked_until, browser_block_reason FROM organization_billing WHERE org_id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "browser_blocked_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organization_billing",
+            "name": "browser_blocked_until"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "browser_block_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organization_billing",
+            "name": "browser_block_reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "83aa0417af5e83e8a18b16836e8ca02607f7d30a1e767883d14f5322f8b34977"
+}

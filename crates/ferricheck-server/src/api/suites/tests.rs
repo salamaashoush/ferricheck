@@ -295,14 +295,15 @@ pub(crate) async fn chain_tests(state: &AppState, run: Uuid) -> ApiResult<Vec<Su
   )
   .fetch_all(&state.db)
   .await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let attempts = sqlx::query_as::<_, ChainAttemptRow>(
-    "SELECT r.id, r.test_id, r.run_id, r.location_id, r.delivery, r.attempt, r.final, r.status,
-            r.duration_ms, r.started_at, r.worker_index, r.error, r.artifacts, r.runner_name
-     FROM test_results r
-     WHERE r.first_run_id = $1 ORDER BY r.attempt, r.delivery, r.run_id, r.seq",
+  let attempts = sqlx::query_as!(
+    ChainAttemptRow,
+    r#"SELECT r.id, r.test_id, r.run_id AS "run_id!", r.location_id, r.delivery, r.attempt,
+              r.final AS is_final, r.status, r.duration_ms, r.started_at, r.worker_index,
+              r.error, r.artifacts, r.runner_name
+       FROM test_results r
+       WHERE r.first_run_id = $1 ORDER BY r.attempt, r.delivery, r.run_id, r.seq"#,
+    first,
   )
-  .bind(first)
   .fetch_all(&state.db)
   .await?
   .into_iter()
@@ -818,8 +819,8 @@ async fn recent_outcomes_for(
   if test_ids.is_empty() {
     return Ok(HashMap::new());
   }
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let recent_rows = sqlx::query_as::<_, RecentOutcomeRow>(
+  let recent_rows = sqlx::query_as!(
+    RecentOutcomeRow,
     "SELECT test_id, status
      FROM (
        SELECT tr.test_id,
@@ -837,10 +838,10 @@ async fn recent_outcomes_for(
      ) ranked
      WHERE rn <= 12
      ORDER BY test_id, rn DESC",
+    suite_id,
+    test_ids,
+    branch,
   )
-  .bind(suite_id)
-  .bind(test_ids)
-  .bind(branch)
   .fetch_all(&state.db)
   .await?;
   let mut by_test: HashMap<Uuid, Vec<String>> = HashMap::new();
@@ -1045,12 +1046,13 @@ async fn suite_clusters(
   Query(query): Query<SuiteClustersQuery>,
 ) -> ApiResult<Json<SuiteClusters>> {
   let (_, _, suite_id) = path;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM suites WHERE id = $1 AND project_id = $2)")
-    .bind(suite_id)
-    .bind(access.project_id)
-    .fetch_one(&state.db)
-    .await?;
+  let exists = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM suites WHERE id = $1 AND project_id = $2) AS "exists!""#,
+    suite_id,
+    access.project_id,
+  )
+  .fetch_one(&state.db)
+  .await?;
   if !exists {
     return Err(ApiError::NotFound("suite"));
   }
@@ -1061,39 +1063,39 @@ async fn suite_clusters(
     .map(str::trim)
     .filter(|branch| !branch.is_empty());
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let rows = sqlx::query_as::<_, ClusterRow>(
-    "SELECT tr.error_fingerprint AS fingerprint,
-            coalesce(
-              (array_agg(tr.error ORDER BY tr.created_at DESC, tr.id DESC) FILTER (WHERE tr.error IS NOT NULL))[1],
-              ''
-            ) AS sample_error,
-            count(*) AS occurrences,
-            count(DISTINCT tr.test_id) AS affected_tests,
-            max(tr.created_at) AS last_seen_at,
-            min(tr.created_at) AS first_seen_at,
-            (array_agg(st.category ORDER BY st.updated_at DESC) FILTER (WHERE st.category IS NOT NULL))[1]
-              AS triage_category,
-            (array_agg(st.issue_url ORDER BY st.updated_at DESC) FILTER (WHERE st.issue_url IS NOT NULL))[1]
-              AS issue_url
-     FROM test_results tr
-     JOIN suite_runs sr ON sr.id = tr.suite_run_id
-     LEFT JOIN suite_test_triage st
-       ON st.suite_run_id = tr.suite_run_id AND st.test_id = tr.test_id
-     WHERE sr.suite_id = $1
-       AND tr.org_id = $2
-       AND tr.status IN ('failed', 'timed_out')
-       AND tr.error_fingerprint IS NOT NULL
-       AND tr.created_at >= now() - make_interval(days => $3)
-       AND ($4::text IS NULL OR sr.branch = $4)
-     GROUP BY tr.error_fingerprint
-     ORDER BY occurrences DESC, last_seen_at DESC, tr.error_fingerprint ASC
-     LIMIT 200",
+  let rows = sqlx::query_as!(
+    ClusterRow,
+    r#"SELECT tr.error_fingerprint AS "fingerprint!",
+              coalesce(
+                (array_agg(tr.error ORDER BY tr.created_at DESC, tr.id DESC) FILTER (WHERE tr.error IS NOT NULL))[1],
+                ''
+              ) AS "sample_error!",
+              count(*) AS "occurrences!",
+              count(DISTINCT tr.test_id) AS "affected_tests!",
+              max(tr.created_at) AS "last_seen_at!",
+              min(tr.created_at) AS "first_seen_at!",
+              (array_agg(st.category ORDER BY st.updated_at DESC) FILTER (WHERE st.category IS NOT NULL))[1]
+                AS triage_category,
+              (array_agg(st.issue_url ORDER BY st.updated_at DESC) FILTER (WHERE st.issue_url IS NOT NULL))[1]
+                AS issue_url
+       FROM test_results tr
+       JOIN suite_runs sr ON sr.id = tr.suite_run_id
+       LEFT JOIN suite_test_triage st
+         ON st.suite_run_id = tr.suite_run_id AND st.test_id = tr.test_id
+       WHERE sr.suite_id = $1
+         AND tr.org_id = $2
+         AND tr.status IN ('failed', 'timed_out')
+         AND tr.error_fingerprint IS NOT NULL
+         AND tr.created_at >= now() - make_interval(days => $3)
+         AND ($4::text IS NULL OR sr.branch = $4)
+       GROUP BY tr.error_fingerprint
+       ORDER BY 3 DESC, 5 DESC, tr.error_fingerprint ASC
+       LIMIT 200"#,
+    suite_id,
+    access.org_id,
+    days,
+    branch,
   )
-  .bind(suite_id)
-  .bind(access.org_id)
-  .bind(days)
-  .bind(branch)
   .fetch_all(&state.db)
   .await?;
 
@@ -1313,29 +1315,28 @@ async fn mute_tests_bulk(
     return Err(ApiError::invalid("reason", "use 500 characters at most"));
   }
   let until = resolve_mute_until(Utc::now(), input.until, input.days)?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let suite_source = sqlx::query_scalar::<_, String>("SELECT source FROM suites WHERE id = $1 AND project_id = $2")
-    .bind(suite_id)
-    .bind(access.project_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::NotFound("suite"))?;
-  let mut tx = state.db.begin().await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let owned = sqlx::query_scalar::<_, i64>(
-    "SELECT count(*) FROM tests
-     WHERE id = ANY($1) AND project_id = $2 AND source = $3 AND check_id IS NULL",
+  let suite_source = sqlx::query_scalar!(
+    "SELECT source FROM suites WHERE id = $1 AND project_id = $2",
+    suite_id,
+    access.project_id,
   )
-  .bind(&test_ids)
-  .bind(access.project_id)
-  .bind(&suite_source)
+  .fetch_optional(&state.db)
+  .await?
+  .ok_or(ApiError::NotFound("suite"))?;
+  let mut tx = state.db.begin().await?;
+  let owned = sqlx::query_scalar!(
+    r#"SELECT count(*) AS "count!" FROM tests
+       WHERE id = ANY($1) AND project_id = $2 AND source = $3 AND check_id IS NULL"#,
+    &test_ids,
+    access.project_id,
+    &suite_source,
+  )
   .fetch_one(&mut *tx)
   .await?;
   if usize::try_from(owned).unwrap_or(0) != test_ids.len() {
     return Err(ApiError::invalid("testIds", "every test must belong to this suite"));
   }
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let muted = sqlx::query(
+  let muted = sqlx::query!(
     "INSERT INTO test_mutes (test_id, org_id, reason, until, muted_by, api_key_id, by_name)
      SELECT t.id, $2, $3, $4, $5, $6,
             coalesce((SELECT name FROM users WHERE id = $5), (SELECT name FROM api_keys WHERE id = $6))
@@ -1348,15 +1349,15 @@ async fn mute_tests_bulk(
            api_key_id = EXCLUDED.api_key_id,
            by_name = EXCLUDED.by_name,
            created_at = now()",
+    &test_ids,
+    access.org_id,
+    reason,
+    until,
+    access.actor.user_id(),
+    access.actor.key_id(),
+    access.project_id,
+    &suite_source,
   )
-  .bind(&test_ids)
-  .bind(access.org_id)
-  .bind(reason)
-  .bind(until)
-  .bind(access.actor.user_id())
-  .bind(access.actor.key_id())
-  .bind(access.project_id)
-  .bind(&suite_source)
   .execute(&mut *tx)
   .await?
   .rows_affected();

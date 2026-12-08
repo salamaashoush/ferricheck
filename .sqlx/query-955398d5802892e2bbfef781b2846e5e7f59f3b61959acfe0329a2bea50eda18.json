@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM memberships m JOIN organization_billing b ON b.org_id = m.org_id\n             WHERE m.user_id = $1 AND m.role = 'owner' AND b.org_id <> $2 AND b.stripe_customer_id IS NOT NULL\n           ) AS \"had!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "had!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "955398d5802892e2bbfef781b2846e5e7f59f3b61959acfe0329a2bea50eda18"
+}

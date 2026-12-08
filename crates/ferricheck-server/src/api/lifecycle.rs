@@ -687,18 +687,15 @@ pub struct ImpactKey {
   pub prefix: String,
 }
 
-/// Every run in the project's history. The rollups count those whose rows
-/// are gone, once the runs from before them are counted there too.
+/// Every run in the project's history, counted from the hourly rollups
+/// which outlive compacted raw run rows.
 async fn runs_in_history(state: &AppState, project: Uuid) -> ApiResult<i64> {
   Ok(
     sqlx::query_scalar!(
-      r#"SELECT CASE WHEN (SELECT completed_at IS NOT NULL FROM run_history)
-           THEN (SELECT coalesce(sum(runs), 0) FROM check_stats_hourly
-                 WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1))
-                + (SELECT coalesce(sum(runs), 0) FROM check_unjudged_hourly
-                   WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1))
-           ELSE (SELECT count(*) FROM runs WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1))
-         END::bigint AS "runs!""#,
+      r#"SELECT ((SELECT coalesce(sum(runs), 0) FROM check_stats_hourly
+                  WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1))
+                 + (SELECT coalesce(sum(runs), 0) FROM check_unjudged_hourly
+                    WHERE check_id IN (SELECT id FROM checks WHERE project_id = $1)))::bigint AS "runs!""#,
       project
     )
     .fetch_one(&state.db)

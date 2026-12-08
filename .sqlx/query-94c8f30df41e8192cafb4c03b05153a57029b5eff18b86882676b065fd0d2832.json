@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT reopen_cooldown_seconds, incident_grouping_window_seconds, now() AS \"now!\"\n       FROM projects WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reopen_cooldown_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "reopen_cooldown_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "incident_grouping_window_seconds",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "incident_grouping_window_seconds"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "now!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "94c8f30df41e8192cafb4c03b05153a57029b5eff18b86882676b065fd0d2832"
+}

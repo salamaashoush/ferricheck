@@ -767,6 +767,9 @@ pub enum OrgAction {
   SsoManage,
   #[serde(rename = "billing.manage")]
   BillingManage,
+  /// Configure the organization's AI provider, credentials and default models.
+  #[serde(rename = "ai.manage")]
+  AiManage,
   /// Locations and their runners.
   #[serde(rename = "locations.manage")]
   LocationsManage,
@@ -813,6 +816,7 @@ impl OrgAction {
     Self::AgentsManage,
     Self::SsoManage,
     Self::BillingManage,
+    Self::AiManage,
     Self::LocationsManage,
     Self::ValuesEdit,
     Self::AlertsRead,
@@ -837,6 +841,7 @@ impl OrgAction {
       Self::AgentsManage => "agents.manage",
       Self::SsoManage => "sso.manage",
       Self::BillingManage => "billing.manage",
+      Self::AiManage => "ai.manage",
       Self::LocationsManage => "locations.manage",
       Self::ValuesEdit => "values.edit",
       Self::AlertsRead => "alerts.read",
@@ -876,6 +881,7 @@ impl OrgAction {
       | Self::KeysManage
       | Self::AgentsManage
       | Self::SsoManage
+      | Self::AiManage
       | Self::LocationsManage
       | Self::ValuesEdit
       | Self::ChannelsEdit
@@ -903,6 +909,7 @@ impl OrgAction {
       | Self::AgentsManage
       | Self::SsoManage
       | Self::BillingManage
+      | Self::AiManage
       | Self::LocationsManage
       | Self::AuditRead
       | Self::AuditDestinationsManage

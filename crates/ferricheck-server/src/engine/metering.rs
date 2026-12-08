@@ -54,7 +54,7 @@ pub async fn accrue_jobs(state: &AppState) -> sqlx::Result<i64> {
   let (claimed, metered) = accrue(&state.db, BATCH, None).await?;
   if state.billing.configured() {
     for org in metered {
-      if let Err(error) = crate::billing::meter::recompute(state, org).await {
+      if let Err(error) = state.billing.recompute(state, org).await {
         tracing::error!(%org, error = %format!("{error:#}"), "judging an organization's usage failed");
       }
     }
@@ -163,7 +163,7 @@ pub async fn close_hour(state: &AppState) -> sqlx::Result<Option<DateTime<Utc>>>
   };
   write_hour(&mut tx, hour).await?;
   if state.billing.configured() {
-    crate::billing::report::enqueue(&mut tx, hour, None).await?;
+    state.billing.enqueue_usage(&mut tx, hour, None).await?;
   }
   sqlx::query!("UPDATE usage_hours SET closed_at = now() WHERE hour = $1", hour)
     .execute(&mut *tx)

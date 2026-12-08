@@ -1,0 +1,107 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(b.plan, 'free') AS \"plan!\",\n              o.run_retention_days, o.artifact_retention_days, o.video_retention_days, o.audit_retention_days,\n              o.trace_capture, o.video_capture, o.session_replays\n       FROM organizations o\n       LEFT JOIN organization_billing b ON b.org_id = o.id\n       WHERE o.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "plan!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "run_retention_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "run_retention_days"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "artifact_retention_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "artifact_retention_days"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "video_retention_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "video_retention_days"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "audit_retention_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "audit_retention_days"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "trace_capture",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "trace_capture"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "video_capture",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "video_capture"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "session_replays",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "session_replays"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c5626f2e045fdc6546ce8a5fde2816479c66792b13e54c70f763e0ddea81e389"
+}

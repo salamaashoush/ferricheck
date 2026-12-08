@@ -13,7 +13,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -42,33 +42,6 @@ const METADATA_V6: [Ipv6Addr; 2] = [
   Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254),
   Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0023),
 ];
-
-/// Process-wide egress policy installed by the `ferricheck-server` binary at
-/// startup so legacy `Egress::new(allow_private)` and `check_url(url, allow_private)`
-/// call sites automatically honor granular CLI/env egress flags.
-static RUNTIME_POLICY: OnceLock<EgressPolicy> = OnceLock::new();
-
-/// Installs the process-wide egress policy from server configuration.
-/// Subsequent calls are ignored.
-pub fn set_runtime_policy(policy: EgressPolicy) {
-  let _ = RUNTIME_POLICY.set(policy);
-}
-
-/// Whether the process-wide runtime egress policy allows cloud metadata IPs.
-#[must_use]
-pub fn runtime_allow_metadata() -> bool {
-  RUNTIME_POLICY.get().is_some_and(|policy| policy.allow_metadata)
-}
-
-fn effective_policy(allow_private: bool) -> EgressPolicy {
-  if let Some(configured) = RUNTIME_POLICY.get() {
-    let mut policy = configured.clone();
-    policy.allow_private = policy.allow_private || allow_private;
-    policy
-  } else {
-    EgressPolicy::from_allow_private(allow_private)
-  }
-}
 
 /// An IPv4 or IPv6 CIDR prefix (e.g. `10.0.0.0/8`, `fd00::/8`, or a bare IP
 /// treated as `/32` or `/128`).
@@ -260,24 +233,6 @@ impl EgressPolicy {
     }
   }
 
-  /// Policy for operator-configured server AI base URLs (`FERRICHECK_AI_BASE_URL`):
-  /// allows private/loopback/`host.docker.internal` targets (such as local Ollama
-  /// or vLLM) while preserving any runtime `deny_cidrs` and refusing cloud
-  /// metadata endpoints unless `allow_metadata` is explicitly enabled.
-  #[must_use]
-  pub fn operator_ai(allow_metadata: bool) -> Self {
-    let deny_cidrs = RUNTIME_POLICY
-      .get()
-      .map_or_else(Vec::new, |policy| policy.deny_cidrs.clone());
-    Self {
-      allow_private: true,
-      allow_metadata,
-      allow_cidrs: Vec::new(),
-      allow_hosts: Vec::new(),
-      deny_cidrs,
-    }
-  }
-
   /// Derives an operator AI policy from an existing [`EgressPolicy`], allowing
   /// private/loopback targets while preserving `deny_cidrs` and gating cloud
   /// metadata IPs on `allow_metadata`.
@@ -394,8 +349,7 @@ impl Resolve for PolicyResolver {
 /// or cloud metadata), for validating an address when it is saved; domain
 /// names are judged when they are resolved.
 pub fn check_url(url: &str, allow_private: bool) -> Result<(), String> {
-  let policy = effective_policy(allow_private);
-  check_url_with_policy(url, &policy)
+  check_url_with_policy(url, &EgressPolicy::from_allow_private(allow_private))
 }
 
 /// Like [`check_url`], evaluated against an explicit [`EgressPolicy`].
@@ -444,7 +398,7 @@ pub struct Egress {
 
 impl Egress {
   pub fn new(allow_private: bool) -> reqwest::Result<Self> {
-    Self::with_policy(effective_policy(allow_private))
+    Self::with_policy(EgressPolicy::from_allow_private(allow_private))
   }
 
   /// Builds an [`Egress`] client enforcing an explicit [`EgressPolicy`].
@@ -459,7 +413,7 @@ impl Egress {
   /// The same client, trusting the certificate authorities in `pem` beside
   /// the public ones: a secret store on a network with its own.
   pub fn trusting(allow_private: bool, pem: &[u8]) -> reqwest::Result<Self> {
-    Self::trusting_with_policy(effective_policy(allow_private), pem)
+    Self::trusting_with_policy(EgressPolicy::from_allow_private(allow_private), pem)
   }
 
   /// Like [`Self::trusting`], with an explicit [`EgressPolicy`].
@@ -477,6 +431,11 @@ impl Egress {
   #[must_use]
   pub fn policy(&self) -> &EgressPolicy {
     &self.policy
+  }
+
+  /// Validates `url` against this client's active [`EgressPolicy`].
+  pub fn check_url(&self, url: &str) -> Result<(), String> {
+    check_url_with_policy(url, &self.policy)
   }
 
   /// A client that refuses private addresses but resolves `name` to

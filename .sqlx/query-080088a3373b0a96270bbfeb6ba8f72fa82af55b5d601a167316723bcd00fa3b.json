@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS (\n         SELECT a.id, a.org_id, a.overage_micros\n         FROM ai_calls a\n         WHERE a.overage_micros > 0 AND NOT a.overage_reported AND a.at < $1::timestamptz + interval '1 hour'\n           AND ($2::uuid IS NULL OR a.org_id = $2)\n           -- As for browser time: an hour whose report already went leaves these for the next.\n           AND NOT EXISTS (SELECT 1 FROM billing_usage_reports r\n                           WHERE r.org_id = a.org_id AND r.hour = $1 AND r.meter = 'agent' AND r.status <> 'pending')\n         FOR UPDATE OF a\n       ),\n       marked AS (\n         UPDATE ai_calls a SET overage_reported = true FROM due d WHERE a.id = d.id\n       ),\n       billable AS (\n         SELECT d.org_id, b.stripe_customer_id AS customer, sum(d.overage_micros)::bigint AS micros\n         FROM due d JOIN organization_billing b ON b.org_id = d.org_id\n         WHERE b.assigned_plan IS NULL AND b.stripe_customer_id IS NOT NULL\n         GROUP BY d.org_id, b.stripe_customer_id\n       )\n       INSERT INTO billing_usage_reports (org_id, hour, meter, micros, customer)\n       SELECT org_id, $1, 'agent', micros, customer FROM billable WHERE micros > 0\n       ON CONFLICT (org_id, hour, meter) DO UPDATE SET micros = billing_usage_reports.micros + EXCLUDED.micros",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "080088a3373b0a96270bbfeb6ba8f72fa82af55b5d601a167316723bcd00fa3b"
+}

@@ -2324,11 +2324,7 @@ async fn mcp_judges_a_call_by_the_address_the_proxy_appended(pool: PgPool) {
 async fn an_owner_s_agent_is_disconnected_only_by_someone_who_could_give_their_role(pool: PgPool) {
   let app = TestApp::new(pool);
   let (owner, org) = app.signup("salama@example.com", "Acme").await;
-  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
-    .bind(&org)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &org, "enterprise").await;
   connect(&app, &owner, &org, &["checks:read"]).await;
   let made = app
     .post(

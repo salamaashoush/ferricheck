@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(b.plan, 'free') AS \"plan!\",\n              (SELECT count(*) FROM checks WHERE org_id = o.id) AS \"checks!\",\n              (SELECT count(*) FROM checks WHERE org_id = o.id AND kind IN ('browser', 'performance')) AS \"browser!\",\n              (SELECT count(*) FROM memberships WHERE org_id = o.id) AS \"members!\"\n       FROM organizations o LEFT JOIN organization_billing b ON b.org_id = o.id WHERE o.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "plan!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "checks!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "browser!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "members!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "d6dcb4b044887b1e23ae82bbb76657ddbc8c55e0faacee9630fc6163583a2379"
+}

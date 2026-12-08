@@ -17,7 +17,7 @@ use common::TestApp;
 use ferricheck_core::protocol::{RunDetail, RunReport, WebVitals};
 use ferricheck_core::stats::{BUCKETS, bucket_of, quantile};
 use ferricheck_core::{ErrorCause, RunStatus, Trigger};
-use ferricheck_server::engine::history::{self, Backfill};
+use ferricheck_server::engine::history;
 use ferricheck_server::engine::record::{RunInput, record_run};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -38,12 +38,7 @@ struct Setup {
 async fn setup(pool: PgPool, plan: &str, tweak: impl FnOnce(&mut ferricheck_server::config::ServerConfig)) -> Setup {
   let app = TestApp::with(pool, tweak);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
-  sqlx::query("UPDATE organizations SET assigned_plan = $2 WHERE slug = $1")
-    .bind(&slug)
-    .bind(plan)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &slug, plan).await;
   let (office, _) = app.location(&cookie, &slug).await;
   let branch = app
     .post(
@@ -549,123 +544,6 @@ async fn rollups_answer_as_the_runs_did_before_and_after_they_go(pool: PgPool) {
   let judged: i64 = hours.iter().map(|hour| hour["runs"].as_i64().unwrap()).sum();
   let not_judged: i64 = hours.iter().map(|hour| hour["notJudged"].as_i64().unwrap()).sum();
   assert_eq!((judged, not_judged), (raw.runs, raw.every_run - raw.runs));
-}
-
-/// Until the runs from before this release are backfilled nothing is
-/// compacted; a backfill stopped part way resumes where it stopped, not
-/// from the start; and a rollup short of its runs is completed before the
-/// runs go.
-#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn an_interrupted_backfill_resumes_and_compaction_waits_for_it(pool: PgPool) {
-  let setup = setup(pool.clone(), "team", |_| {}).await;
-  record_history(&setup).await;
-  let second = setup
-    .app
-    .post(
-      &format!("/api/v1/orgs/{}/projects/web/checks", setup.slug),
-      &setup.cookie,
-      json!({ "name": "Login", "kind": "http", "intervalSeconds": 60,
-              "config": { "url": "https://example.com/login" }, "locations": [setup.locations[0]] }),
-    )
-    .await;
-  assert_eq!(second.status, StatusCode::CREATED, "{}", second.body);
-  let week = age(&pool).await;
-  let raw = from_runs(&pool, setup.check, None).await;
-  let recorded_keep = kept(&pool, setup.check).await;
-  let unjudged: Vec<(Uuid, DateTime<Utc>, i32, i64)> = sqlx::query_as(
-    "SELECT location_id, hour, runs, duration_sum FROM check_unjudged_hourly WHERE check_id = $1 ORDER BY 1, 2",
-  )
-  .bind(setup.check)
-  .fetch_all(&pool)
-  .await
-  .unwrap();
-  assert_ne!(unjudged.len(), 0);
-
-  // As a database from before this release holds them: no rollup of the
-  // runs not judged nor of Web Vitals, and no change of status marked.
-  for statement in [
-    "DELETE FROM check_unjudged_hourly",
-    "DELETE FROM check_vitals_hourly",
-    "UPDATE runs SET keep = false",
-    "UPDATE run_history SET completed_at = NULL, legacy_before = now() - interval '2 days'",
-  ] {
-    sqlx::query(statement).execute(&pool).await.unwrap();
-  }
-  compact(&setup).await;
-  assert!(
-    partition_names(&pool).await.contains(&week),
-    "nothing is compacted first"
-  );
-  let usage = from_rollups(&setup, None).await;
-  assert_eq!(
-    (usage.every_run, usage.run_seconds),
-    (raw.every_run, raw.run_seconds),
-    "usage counts the runs themselves meanwhile"
-  );
-
-  assert_eq!(history::backfill_step(&setup.app.state).await.unwrap(), Backfill::More);
-  let cursor = || async {
-    sqlx::query_as::<_, (Option<Uuid>, Option<DateTime<Utc>>)>("SELECT backfill_check, backfill_from FROM run_history")
-      .fetch_one(&pool)
-      .await
-      .unwrap()
-  };
-  let (first_check, first_from) = cursor().await;
-  assert_eq!(first_check, Some(setup.check), "checks are backfilled in id order");
-  // Stopped here, as a replica going away would, and taken up again.
-  assert_eq!(history::backfill_step(&setup.app.state).await.unwrap(), Backfill::More);
-  let (check, from) = cursor().await;
-  assert_eq!(check, first_check, "the same check");
-  assert!(
-    from > first_from,
-    "from where it stopped: {from:?} after {first_from:?}"
-  );
-  compact(&setup).await;
-  assert!(partition_names(&pool).await.contains(&week), "nor while it runs");
-
-  let mut steps = 0;
-  while history::backfill_step(&setup.app.state).await.unwrap() == Backfill::More {
-    steps += 1;
-    assert!(steps < 100, "the backfill ends");
-  }
-  assert!(history::backfilled(&pool).await.unwrap());
-  let restored: Vec<(Uuid, DateTime<Utc>, i32, i64)> = sqlx::query_as(
-    "SELECT location_id, hour, runs, duration_sum FROM check_unjudged_hourly WHERE check_id = $1 ORDER BY 1, 2",
-  )
-  .bind(setup.check)
-  .fetch_all(&pool)
-  .await
-  .unwrap();
-  assert_eq!(restored, unjudged, "the backfill counts what recording counted");
-  let marked = kept(&pool, setup.check).await;
-  assert!(
-    marked.is_superset(&recorded_keep),
-    "every run kept when recorded is kept when backfilled"
-  );
-
-  // A rollup short of its runs, as one written by a replica of the release
-  // before would be, is completed before they go.
-  sqlx::query("DELETE FROM check_unjudged_hourly WHERE check_id = $1")
-    .bind(setup.check)
-    .execute(&pool)
-    .await
-    .unwrap();
-  compact(&setup).await;
-  assert!(
-    !partition_names(&pool).await.contains(&week),
-    "compacted once backfilled"
-  );
-  let completed: Vec<(Uuid, DateTime<Utc>, i32, i64)> = sqlx::query_as(
-    "SELECT location_id, hour, runs, duration_sum FROM check_unjudged_hourly WHERE check_id = $1 ORDER BY 1, 2",
-  )
-  .bind(setup.check)
-  .fetch_all(&pool)
-  .await
-  .unwrap();
-  assert_eq!(completed, unjudged);
-  let after = from_rollups(&setup, None).await;
-  assert_eq!(after, raw, "the figures stand once the runs went");
-  assert_eq!(all_runs(&pool, setup.check).await, marked);
 }
 
 /// A server that keeps every run for its whole retention deletes nothing

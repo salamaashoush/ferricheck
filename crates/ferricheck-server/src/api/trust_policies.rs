@@ -321,7 +321,10 @@ fn valid_issuer(state: &AppState, provider: CiProvider, given: Option<&str>) -> 
   if parsed.scheme() != "https" && !state.config.allow_private_egress {
     return Err(ApiError::invalid("issuer", "the issuer must be an https URL"));
   }
-  crate::egress::check_url(&issuer, state.config.allow_private_egress).map_err(|e| ApiError::invalid("issuer", e))?;
+  state
+    .egress
+    .check_url(&issuer)
+    .map_err(|e| ApiError::invalid("issuer", e))?;
   Ok(issuer)
 }
 

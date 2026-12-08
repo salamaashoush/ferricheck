@@ -178,8 +178,70 @@ pub struct PublicSubscriptions {
   pub feeds: bool,
 }
 
-pub type StatusCache = Mutex<FxHashMap<String, (Instant, Arc<PublicStatus>)>>;
 const CACHE_FOR: Duration = Duration::from_secs(30);
+const MAX_CACHE_ENTRIES: usize = 1_000;
+const DOMAIN_CHECK_QUOTA: crate::limiter::Quota = crate::limiter::Quota {
+  name: "domain_check",
+  limit: 120,
+  window: Duration::from_secs(60),
+};
+
+#[derive(Clone)]
+struct CachedStatus {
+  org_id: Uuid,
+  cached_at: Instant,
+  status: Arc<PublicStatus>,
+}
+
+/// Bounded per-replica cache of published status pages, invalidated per
+/// organization on status/incident/project events.
+#[derive(Default)]
+pub struct StatusCache {
+  entries: Mutex<FxHashMap<String, CachedStatus>>,
+}
+
+impl StatusCache {
+  #[must_use]
+  pub fn get(&self, key: &str) -> Option<Arc<PublicStatus>> {
+    let entries = self.entries.lock();
+    let entry = entries.get(key)?;
+    (entry.cached_at.elapsed() < CACHE_FOR).then(|| entry.status.clone())
+  }
+
+  pub fn insert(&self, key: String, org_id: Uuid, status: Arc<PublicStatus>) {
+    let mut entries = self.entries.lock();
+    if entries.len() >= MAX_CACHE_ENTRIES && !entries.contains_key(&key) {
+      entries.retain(|_, entry| entry.cached_at.elapsed() < CACHE_FOR);
+      if entries.len() >= MAX_CACHE_ENTRIES
+        && let Some(oldest) = entries
+          .iter()
+          .min_by_key(|(_, entry)| entry.cached_at)
+          .map(|(k, _)| k.clone())
+      {
+        entries.remove(&oldest);
+      }
+    }
+    entries.insert(
+      key,
+      CachedStatus {
+        org_id,
+        cached_at: Instant::now(),
+        status,
+      },
+    );
+  }
+
+  /// Drops cached pages belonging to `org_id` alone so one tenant's updates
+  /// never thrash another tenant's cache.
+  pub fn invalidate_org(&self, org_id: Uuid) {
+    self.entries.lock().retain(|_, entry| entry.org_id != org_id);
+  }
+
+  /// Clears every cached page (used only when the event stream lags).
+  pub fn clear(&self) {
+    self.entries.lock().clear();
+  }
+}
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -227,7 +289,7 @@ pub(crate) fn logo_path(slug: &str, updated: DateTime<Utc>) -> String {
 /// The page `key` names, by slug or as `~` and its verified custom domain
 /// (`~status.example.com`, how the web app asks by host): published, or
 /// with `preview` any page of the caller's organization.
-async fn page_for(state: &AppState, key: &str, preview: bool, parts: &mut Parts) -> ApiResult<Uuid> {
+async fn page_for(state: &AppState, key: &str, preview: bool, parts: &mut Parts) -> ApiResult<(Uuid, Uuid)> {
   let domain = key.strip_prefix('~').map(str::to_ascii_lowercase);
   let page = sqlx::query!(
     r#"SELECT id, org_id, published FROM status_pages
@@ -241,7 +303,7 @@ async fn page_for(state: &AppState, key: &str, preview: bool, parts: &mut Parts)
   .ok_or(ApiError::NotFound("status page"))?;
   if !preview {
     return if page.published {
-      Ok(page.id)
+      Ok((page.id, page.org_id))
     } else {
       Err(ApiError::NotFound("status page"))
     };
@@ -258,7 +320,7 @@ async fn page_for(state: &AppState, key: &str, preview: bool, parts: &mut Parts)
   if !exempt && !crate::network::admits(state, page.org_id, ip).await? {
     crate::network::outside(state, parts, &actor, page.org_id, ip).await?;
   }
-  Ok(page.id)
+  Ok((page.id, page.org_id))
 }
 
 fn cached<T: Serialize>(body: &T, preview: bool) -> Response {
@@ -283,15 +345,14 @@ async fn public_page(
   mut parts: Parts,
 ) -> ApiResult<Response> {
   if !query.preview
-    && let Some((at, status)) = state.status_cache.lock().get(&slug).cloned()
-    && at.elapsed() < CACHE_FOR
+    && let Some(status) = state.status_cache.get(&slug)
   {
     return Ok(cached(&*status, false));
   }
-  let page = page_for(&state, &slug, query.preview, &mut parts).await?;
+  let (page, org_id) = page_for(&state, &slug, query.preview, &mut parts).await?;
   let status = Arc::new(build(&state, page, query.preview).await?);
   if !query.preview {
-    state.status_cache.lock().insert(slug, (Instant::now(), status.clone()));
+    state.status_cache.insert(slug, org_id, status.clone());
   }
   Ok(cached(&*status, query.preview))
 }
@@ -308,7 +369,7 @@ async fn public_history(
   Query(cursor): Query<Cursor>,
   mut parts: Parts,
 ) -> ApiResult<Response> {
-  let page = page_for(&state, &slug, query.preview, &mut parts).await?;
+  let (page, _) = page_for(&state, &slug, query.preview, &mut parts).await?;
   let ids = sqlx::query_scalar!(
     r#"SELECT id FROM status_reports WHERE page_id = $1 AND NOT draft AND resolved_at IS NOT NULL AND id < $2
        ORDER BY id DESC LIMIT $3"#,
@@ -337,7 +398,7 @@ async fn public_report(
   Query(query): Query<PreviewQuery>,
   mut parts: Parts,
 ) -> ApiResult<Response> {
-  let page = page_for(&state, &slug, query.preview, &mut parts).await?;
+  let (page, _) = page_for(&state, &slug, query.preview, &mut parts).await?;
   let found = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM status_reports WHERE id = $1 AND page_id = $2 AND NOT draft) AS "e!""#,
     id,
@@ -367,7 +428,7 @@ async fn public_logo(
   Query(query): Query<PreviewQuery>,
   mut parts: Parts,
 ) -> ApiResult<Response> {
-  let page = page_for(&state, &slug, query.preview, &mut parts).await?;
+  let (page, _) = page_for(&state, &slug, query.preview, &mut parts).await?;
   let logo = sqlx::query!(
     r#"SELECT logo AS "logo!", logo_type AS "logo_type!" FROM status_pages WHERE id = $1 AND logo IS NOT NULL"#,
     page
@@ -410,7 +471,16 @@ pub struct DomainQuery {
 /// `ask`) calls before it requests one.
 #[utoipa::path(get, path = "/api/v1/public/domains/check", tag = "status-pages", params(DomainQuery),
   responses((status = 200), (status = 404)))]
-async fn domain_check(State(state): State<AppState>, Query(query): Query<DomainQuery>) -> ApiResult<http::StatusCode> {
+async fn domain_check(
+  State(state): State<AppState>,
+  Query(query): Query<DomainQuery>,
+  parts: Parts,
+) -> ApiResult<http::StatusCode> {
+  let caller = crate::auth::client_ip(&parts, &state).map_or_else(|| "unknown".to_owned(), |ip| ip.to_string());
+  let decision = crate::limiter::take(&state.db, &[(format!("domain_check:{caller}"), DOMAIN_CHECK_QUOTA)]).await?;
+  if !decision.allowed {
+    return Err(ApiError::RateLimited(decision.retry_after));
+  }
   let domain = query.domain.trim().trim_end_matches('.').to_ascii_lowercase();
   let served = sqlx::query_scalar!(
     r#"SELECT EXISTS (SELECT 1 FROM status_pages
@@ -798,5 +868,49 @@ mod tests {
     let degraded = phase(ComponentImpact::Degraded, 1, 3);
     let maintenance = phase(ComponentImpact::Maintenance, 4, 6);
     assert!(downtime(&[&degraded, &maintenance], at(0), at(10), at(12)).abs() < f64::EPSILON);
+  }
+
+  fn dummy_status(slug: &str) -> Arc<PublicStatus> {
+    Arc::new(PublicStatus {
+      slug: slug.to_owned(),
+      title: slug.to_owned(),
+      description: String::new(),
+      logo_url: None,
+      accent: None,
+      timezone: "UTC".to_owned(),
+      domain: None,
+      status: ComponentStatus::Operational,
+      components: Vec::new(),
+      reports: Vec::new(),
+      maintenance: Vec::new(),
+      recent: Vec::new(),
+      subscriptions: PublicSubscriptions {
+        email: false,
+        webhook: false,
+        feeds: false,
+      },
+      preview: false,
+      generated_at: Utc::now(),
+    })
+  }
+
+  #[test]
+  fn status_cache_scopes_invalidation_per_org_and_bounds_entries() {
+    let cache = StatusCache::default();
+    let org_a = Uuid::now_v7();
+    let org_b = Uuid::now_v7();
+    cache.insert("page-a".to_owned(), org_a, dummy_status("page-a"));
+    cache.insert("page-b".to_owned(), org_b, dummy_status("page-b"));
+
+    cache.invalidate_org(org_a);
+    assert!(cache.get("page-a").is_none());
+    assert!(cache.get("page-b").is_some());
+
+    // Bounded at MAX_CACHE_ENTRIES.
+    for i in 0..(MAX_CACHE_ENTRIES + 25) {
+      let key = format!("p-{i}");
+      cache.insert(key.clone(), org_b, dummy_status(&key));
+    }
+    assert!(cache.entries.lock().len() <= MAX_CACHE_ENTRIES);
   }
 }

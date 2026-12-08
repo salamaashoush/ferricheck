@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, color_scheme, locale, timezone, geolocation, extra_headers, display, active_display, navigation_policy, enable_webmcp\n     FROM browser_sessions WHERE id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "color_scheme",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "color_scheme"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "locale",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "locale"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "geolocation",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "geolocation"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "extra_headers",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "extra_headers"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "display",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "display"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "active_display",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "active_display"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "navigation_policy",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "navigation_policy"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "enable_webmcp",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "browser_sessions",
+            "name": "enable_webmcp"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "a9d5b3ef153a6a49e0ba13c37602adfbf295a4ababee05934ed2c66d8a8fdbbc"
+}

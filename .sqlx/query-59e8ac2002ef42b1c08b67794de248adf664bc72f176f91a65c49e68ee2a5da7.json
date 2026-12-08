@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO organization_billing (org_id, assigned_plan) VALUES ($1, 'enterprise')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "59e8ac2002ef42b1c08b67794de248adf664bc72f176f91a65c49e68ee2a5da7"
+}

@@ -477,7 +477,10 @@ async fn sessions_are_refused_rather_than_queued(pool: PgPool) {
 
   // The plan's quota, on a plan that allows more browsers than sessions.
   advertise(&app, &runner, 8).await;
-  for _ in 1..ferricheck_server::plans::Plan::Free.limits().max_sessions {
+  for _ in 1..ferricheck_server::cloud::QuotaPolicy::cloud(90)
+    .limits("free")
+    .max_sessions
+  {
     let opened = app.post(&base, &acme.cookie, input(&acme, "ferridriver")).await;
     assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
   }
@@ -1004,11 +1007,7 @@ async fn sessions_are_found_and_ended_by_what_they_carry(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   let acme = org(&app, "salama@example.com", "Acme").await;
   // More sessions at once than the Free plan holds.
-  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
-    .bind(&acme.slug)
-    .execute(&pool)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&pool, &acme.slug, "team").await;
   advertise(&app, &acme.runner, 8).await;
   let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);
   let ci = key(&app, &acme, "ci", &["sessions:run"]).await;
@@ -1732,7 +1731,9 @@ async fn profiles_carry_a_sign_in_from_one_session_to_the_next(pool: PgPool) {
   assert_eq!(cleared.body["summary"]["cookies"], 0);
 
   // The plan bounds how many an organization keeps.
-  let max = ferricheck_server::plans::limits("free").max_browser_profiles;
+  let max = ferricheck_server::cloud::QuotaPolicy::cloud(90)
+    .limits("free")
+    .max_browser_profiles;
   for n in 1..max {
     let made = app
       .post(&profiles, &acme.cookie, json!({ "name": format!("p{n}") }))
@@ -1944,11 +1945,7 @@ async fn an_open_live_view_ends_when_the_allowlist_or_the_viewer_s_access_change
   let app = TestApp::new(pool.clone());
   ferricheck_server::engine::spawn_hub(&app.state);
   let acme = org(&app, "salama@example.com", "Acme").await;
-  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
-    .bind(&acme.slug)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &acme.slug, "enterprise").await;
   let jordan = join(&app, &acme.slug, "jordan@example.com", "member").await;
   advertise(&app, &acme.runner, 4).await;
   let base = format!("/api/v1/orgs/{}/projects/web/sessions", acme.slug);

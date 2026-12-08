@@ -707,11 +707,12 @@ pub(super) async fn load_emulation(
   if ids.is_empty() {
     return Ok(out);
   }
-  // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
-  let rows: Vec<EmulationRow> = sqlx::query_as(
-    "SELECT id, color_scheme, locale, timezone, geolocation, extra_headers, display, active_display, navigation_policy, enable_webmcp FROM browser_sessions WHERE id = ANY($1)",
+  let rows = sqlx::query_as!(
+    EmulationRow,
+    "SELECT id, color_scheme, locale, timezone, geolocation, extra_headers, display, active_display, navigation_policy, enable_webmcp
+     FROM browser_sessions WHERE id = ANY($1)",
+    ids,
   )
-  .bind(ids)
   .fetch_all(db)
   .await?;
   for row in rows {
@@ -1307,23 +1308,22 @@ fn busy(code: &'static str, message: String, retry_after: u64) -> ApiError {
 /// there that can host one last said they had, less the browser work
 /// already waiting for them.
 async fn room(state: &AppState, location: Uuid, browser: BrowserName, display: SessionDisplay) -> sqlx::Result<i64> {
-  // Static SQL with bound parameters only; keeps SQLX_OFFLINE green until `just prepare`.
-  sqlx::query_scalar::<_, i64>(
-    r"SELECT (coalesce((
-               SELECT sum(least((r.capabilities->'slots'->'browser'->>'free')::int,
-                                (r.capabilities->'slots'->'cpu'->>'free')::int))
-               FROM runners r
-               WHERE r.location_id = $1 AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL
-                 AND r.last_seen_at > now() - interval '1 minute'
-                 AND (NOT $3 OR r.wland_available)
-                 AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}', 'process', true)), 0)
-             - (SELECT count(*) FROM jobs j
-                WHERE j.location_id = $1 AND j.status IN ('queued', 'offered') AND j.resource = 'browser'
-                  AND j.scheduled_at <= now()))::bigint",
+  sqlx::query_scalar!(
+    r#"SELECT (coalesce((
+                 SELECT sum(least((r.capabilities->'slots'->'browser'->>'free')::int,
+                                  (r.capabilities->'slots'->'cpu'->>'free')::int))
+                 FROM runners r
+                 WHERE r.location_id = $1 AND r.revoked_at IS NULL AND r.capabilities IS NOT NULL
+                   AND r.last_seen_at > now() - interval '1 minute'
+                   AND (NOT $3 OR r.wland_available)
+                   AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}', 'process', true)), 0)
+               - (SELECT count(*) FROM jobs j
+                  WHERE j.location_id = $1 AND j.status IN ('queued', 'offered') AND j.resource = 'browser'
+                    AND j.scheduled_at <= now()))::bigint AS "room!""#,
+    location,
+    browser.as_str(),
+    display == SessionDisplay::Wayland,
   )
-  .bind(location)
-  .bind(browser.as_str())
-  .bind(display == SessionDisplay::Wayland)
   .fetch_one(&state.db)
   .await
 }
@@ -1348,7 +1348,7 @@ fn over_quota(max: i64) -> ApiError {
 
 /// The organization's plan narrowed by its data controls, once the
 /// location is known to be one the project's session may use.
-async fn plan_limits(state: &AppState, org: Uuid, project: Uuid, location: Uuid) -> ApiResult<crate::plans::Limits> {
+async fn plan_limits(state: &AppState, org: Uuid, project: Uuid, location: Uuid) -> ApiResult<crate::cloud::Limits> {
   crate::api::locations::refuse_unusable(&state.db, project, &[location], "locationId", true).await?;
   Ok(crate::api::data::effective_for(state, &state.db, org).await?)
 }
@@ -1380,7 +1380,7 @@ async fn browser_file_of(state: &AppState, project: Uuid, name: &str) -> ApiResu
 /// The hard limit and idle timeout a new session gets, in seconds: what it
 /// asked for within the plan, else the defaults. An idle timeout is
 /// shorter than the limit, or it would never apply.
-fn lifetime(state: &AppState, new: &NewSession, limits: &crate::plans::Limits) -> ApiResult<(u32, u32)> {
+fn lifetime(state: &AppState, new: &NewSession, limits: &crate::cloud::Limits) -> ApiResult<(u32, u32)> {
   let plan_max = limits.max_session_seconds;
   let max_seconds = match new.max_seconds {
     Some(seconds) if seconds > plan_max => {
@@ -1437,7 +1437,7 @@ async fn admit(
   display: SessionDisplay,
   max_sessions: i64,
 ) -> ApiResult<()> {
-  crate::billing::meter::admit_browser(state, org, location).await?;
+  state.billing.admit_browser(state, org, location).await?;
   if open_count(&state.db, org).await? >= max_sessions {
     return Err(over_quota(max_sessions));
   }
@@ -1471,21 +1471,21 @@ async fn no_room(
   browser: BrowserName,
   display: SessionDisplay,
 ) -> sqlx::Result<String> {
-  // Static SQL with bound parameters only; keeps SQLX_OFFLINE green until `just prepare`.
-  let runners = sqlx::query_as::<_, RoomRunners>(
-    r"SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute') AS online,
-             count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute' AND r.capabilities IS NOT NULL
-                                AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}',
-                                             'process', true)) AS hosting,
-             count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute' AND r.capabilities IS NOT NULL
-                                AND r.wland_available
-                                AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}',
-                                             'process', true)) AS wland,
-             (SELECT l.name FROM locations l WHERE l.id = $1) AS name
-      FROM runners r WHERE r.location_id = $1 AND r.revoked_at IS NULL",
+  let runners = sqlx::query_as!(
+    RoomRunners,
+    r#"SELECT count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute') AS "online!",
+              count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute' AND r.capabilities IS NOT NULL
+                                 AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}',
+                                              'process', true)) AS "hosting!",
+              count(*) FILTER (WHERE r.last_seen_at > now() - interval '1 minute' AND r.capabilities IS NOT NULL
+                                 AND r.wland_available
+                                 AND job_fits(r.capabilities, 'session', 'browser', $2, '{}', '{}',
+                                              'process', true)) AS "wland!",
+              (SELECT l.name FROM locations l WHERE l.id = $1) AS name
+       FROM runners r WHERE r.location_id = $1 AND r.revoked_at IS NULL"#,
+    location,
+    browser.as_str(),
   )
-  .bind(location)
-  .bind(browser.as_str())
   .fetch_one(&state.db)
   .await?;
   let name = runners.name.unwrap_or_else(|| "this location".to_owned());
@@ -1551,7 +1551,7 @@ struct Checked {
   geolocation: Option<Geolocation>,
   name: Option<String>,
   labels: serde_json::Value,
-  limits: crate::plans::Limits,
+  limits: crate::cloud::Limits,
   browser_file: Option<(Uuid, String)>,
   /// The profile's name, and whether the session writes it back.
   profile: Option<(String, bool)>,
@@ -1970,19 +1970,22 @@ async fn insert_row(
     || checked.navigation_policy.is_some()
     || new.enable_webmcp
   {
-    // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
-    sqlx::query(
+    let color_scheme = checked.color_scheme.map(ColorScheme::as_str);
+    let geolocation = checked.geolocation.map(|geo| json!(geo));
+    let extra_headers = json!(&checked.extra_headers);
+    let navigation_policy = checked.navigation_policy.as_ref().map(|policy| json!(policy));
+    sqlx::query!(
       "UPDATE browser_sessions SET color_scheme = $2, locale = $3, timezone = $4, geolocation = $5, extra_headers = $6, display = $7, navigation_policy = $8, enable_webmcp = $9 WHERE id = $1",
+      id,
+      color_scheme,
+      checked.locale.as_deref(),
+      checked.timezone.as_deref(),
+      geolocation,
+      extra_headers,
+      new.display.as_str(),
+      navigation_policy,
+      new.enable_webmcp,
     )
-    .bind(id)
-    .bind(checked.color_scheme.map(ColorScheme::as_str))
-    .bind(checked.locale.as_deref())
-    .bind(checked.timezone.as_deref())
-    .bind(checked.geolocation.map(|geo| json!(geo)))
-    .bind(json!(&checked.extra_headers))
-    .bind(new.display.as_str())
-    .bind(checked.navigation_policy.as_ref().map(|policy| json!(policy)))
-    .bind(new.enable_webmcp)
     .execute(&mut *tx)
     .await?;
   }
@@ -2444,9 +2447,7 @@ async fn update_tunnel(
   }
   let tunnel_name = if let Some(tid) = input.tunnel_id {
     tunnel_of(&state, &access, tid).await?;
-    // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
-    sqlx::query_scalar::<_, String>("SELECT name FROM tunnels WHERE id = $1")
-      .bind(tid)
+    sqlx::query_scalar!("SELECT name FROM tunnels WHERE id = $1", tid)
       .fetch_optional(&state.db)
       .await?
   } else {
@@ -2454,23 +2455,22 @@ async fn update_tunnel(
   };
   let by = actor_name(&state, &access).await?;
   let mut tx = state.db.begin().await?;
-  // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
-  let updated: Option<Uuid> =
-    sqlx::query_scalar("UPDATE browser_sessions SET tunnel_id = $2 WHERE id = $1 AND status = ANY($3) RETURNING id")
-      .bind(id)
-      .bind(input.tunnel_id)
-      .bind(OPEN.as_slice())
-      .fetch_optional(&mut *tx)
-      .await?;
+  let updated = sqlx::query_scalar!(
+    "UPDATE browser_sessions SET tunnel_id = $2 WHERE id = $1 AND status = ANY($3) RETURNING id",
+    id,
+    input.tunnel_id,
+    &OPEN.map(str::to_owned),
+  )
+  .fetch_optional(&mut *tx)
+  .await?;
   if updated.is_none() {
     return Err(ended(&session));
   }
-  // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
-  sqlx::query(
+  sqlx::query!(
     "UPDATE jobs SET tunnel_id = $2 WHERE browser_session_id = $1 AND status IN ('queued', 'offered', 'leased')",
+    id,
+    input.tunnel_id,
   )
-  .bind(id)
-  .bind(input.tunnel_id)
   .execute(&mut *tx)
   .await?;
   timeline(

@@ -165,7 +165,7 @@ impl Budget {
   /// minutes within the server's bounds and the plan's longest session,
   /// its cents within the plan's monthly credit.
   #[must_use]
-  pub fn ceiling(limits: &crate::plans::Limits) -> Self {
+  pub fn ceiling(limits: &crate::cloud::Limits) -> Self {
     Self {
       turns: MAX_TURNS,
       minutes: (limits.max_session_seconds / 60).clamp(1, MAX_MINUTES),
@@ -216,19 +216,21 @@ pub struct Settings {
   pub ceiling: Budget,
 }
 
-async fn load_settings(
-  db: &sqlx::PgPool,
-  project: Uuid,
-  limits_for: impl FnOnce(&str) -> crate::plans::Limits,
-) -> sqlx::Result<Settings> {
+/// A project's settings as stored, each budget the project's own or the
+/// default, held to the server's effective limits (`state.effective_limits`).
+pub async fn settings_for(state: &AppState, project: Uuid) -> sqlx::Result<Settings> {
   let row = sqlx::query!(
-    "SELECT p.agent_incidents, p.agent_autonomy, p.agent_budgets, o.plan
-     FROM projects p JOIN organizations o ON o.id = p.org_id WHERE p.id = $1",
+    r#"SELECT p.agent_incidents, p.agent_autonomy, p.agent_budgets,
+              coalesce(b.plan, 'free') AS "plan!"
+       FROM projects p
+       JOIN organizations o ON o.id = p.org_id
+       LEFT JOIN organization_billing b ON b.org_id = o.id
+       WHERE p.id = $1"#,
     project
   )
-  .fetch_one(db)
+  .fetch_one(&state.db)
   .await?;
-  let limits = limits_for(&row.plan);
+  let limits = state.effective_limits(&row.plan);
   let ceiling = Budget::ceiling(&limits);
   let budget = |kind: Kind| {
     <Budget as Deserialize>::deserialize(&row.agent_budgets[kind.as_str()])
@@ -242,27 +244,6 @@ async fn load_settings(
     incident_budget: budget(Kind::Incident),
     ceiling,
   })
-}
-
-/// A project's settings as stored, each budget the project's own or the
-/// default, held to the server's effective limits (`state.effective_limits`).
-pub async fn settings_for(state: &AppState, project: Uuid) -> sqlx::Result<Settings> {
-  load_settings(&state.db, project, |plan| state.effective_limits(plan)).await
-}
-
-/// A project's settings as stored, each budget the project's own or the
-/// default, held to the plan. Prefer [`settings_for`] where [`AppState`] is
-/// available so self-hosted installs running a `cloud`-compiled binary are not
-/// capped at Free plan limits.
-pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings> {
-  load_settings(db, project, |plan| {
-    if cfg!(feature = "cloud") {
-      crate::plans::limits(plan)
-    } else {
-      crate::plans::unrestricted(90)
-    }
-  })
-  .await
 }
 
 /// Maximum byte length allowed for a `Kind::Task` run's structured `output_schema` (64 KiB).
@@ -348,15 +329,12 @@ impl AgentSessionOptions {
 
 /// Loads `output_schema` for a single agent run.
 pub async fn load_output_schema(db: &sqlx::PgPool, run: Uuid) -> sqlx::Result<Option<Value>> {
-  // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
-  let row: Option<Option<Value>> = sqlx::query_scalar("SELECT output_schema FROM agent_runs WHERE id = $1")
-    .bind(run)
+  let row = sqlx::query_scalar!("SELECT output_schema FROM agent_runs WHERE id = $1", run)
     .fetch_optional(db)
     .await?;
   Ok(row.flatten())
 }
 
-#[derive(sqlx::FromRow)]
 struct RunSessionOptionsRow {
   id: Uuid,
   tunnel_id: Option<Uuid>,
@@ -365,15 +343,17 @@ struct RunSessionOptionsRow {
 
 /// Loads `(tunnel_id, session_options)` for a single agent run.
 pub async fn load_session_options(db: &sqlx::PgPool, run: Uuid) -> sqlx::Result<(Option<Uuid>, AgentSessionOptions)> {
-  // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
-  let row: Option<(Option<Uuid>, Value)> =
-    sqlx::query_as("SELECT tunnel_id, session_options FROM agent_runs WHERE id = $1")
-      .bind(run)
-      .fetch_optional(db)
-      .await?;
+  let row = sqlx::query!("SELECT tunnel_id, session_options FROM agent_runs WHERE id = $1", run)
+    .fetch_optional(db)
+    .await?;
   Ok(row.map_or_else(
     || (None, AgentSessionOptions::default()),
-    |(tunnel_id, options)| (tunnel_id, serde_json::from_value(options).unwrap_or_default()),
+    |row| {
+      (
+        row.tunnel_id,
+        serde_json::from_value(row.session_options).unwrap_or_default(),
+      )
+    },
   ))
 }
 
@@ -386,12 +366,13 @@ pub async fn load_session_options_map(
   if ids.is_empty() {
     return Ok(out);
   }
-  // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
-  let rows: Vec<RunSessionOptionsRow> =
-    sqlx::query_as("SELECT id, tunnel_id, session_options FROM agent_runs WHERE id = ANY($1)")
-      .bind(ids)
-      .fetch_all(db)
-      .await?;
+  let rows = sqlx::query_as!(
+    RunSessionOptionsRow,
+    "SELECT id, tunnel_id, session_options FROM agent_runs WHERE id = ANY($1)",
+    ids,
+  )
+  .fetch_all(db)
+  .await?;
   for row in rows {
     out.insert(
       row.id,
@@ -477,23 +458,20 @@ pub async fn check_session_defaults(
   db: &sqlx::PgPool,
   check_id: Uuid,
 ) -> sqlx::Result<(Option<Uuid>, AgentSessionOptions)> {
-  // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
-  let row: Option<(String, Option<Uuid>, Value)> =
-    sqlx::query_as("SELECT kind, tunnel_id, config FROM checks WHERE id = $1")
-      .bind(check_id)
-      .fetch_optional(db)
-      .await?;
-  let Some((kind, tunnel_id, config)) = row else {
+  let row = sqlx::query!("SELECT kind, tunnel_id, config FROM checks WHERE id = $1", check_id)
+    .fetch_optional(db)
+    .await?;
+  let Some(row) = row else {
     return Ok((None, AgentSessionOptions::default()));
   };
-  let options = if kind == "browser" {
-    serde_json::from_value::<BrowserConfig>(config)
+  let options = if row.kind == "browser" {
+    serde_json::from_value::<BrowserConfig>(row.config)
       .ok()
       .map_or_default(|cfg| session_options_from_browser_config(&cfg))
   } else {
     AgentSessionOptions::default()
   };
-  Ok((tunnel_id, options))
+  Ok((row.tunnel_id, options))
 }
 
 /// A run to start.
@@ -559,14 +537,15 @@ pub async fn insert(
   .ok_or_else(|| ApiError::Conflict("the incident's agent already started".to_owned()))?;
   if new.tunnel_id.is_some() || !new.session_options.is_empty() || new.output_schema.is_some() {
     let options_json = serde_json::to_value(&new.session_options).map_err(anyhow::Error::from)?;
-    // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
-    sqlx::query("UPDATE agent_runs SET tunnel_id = $2, session_options = $3, output_schema = $4 WHERE id = $1")
-      .bind(run)
-      .bind(new.tunnel_id)
-      .bind(options_json)
-      .bind(&new.output_schema)
-      .execute(&mut *conn)
-      .await?;
+    sqlx::query!(
+      "UPDATE agent_runs SET tunnel_id = $2, session_options = $3, output_schema = $4 WHERE id = $1",
+      run,
+      new.tunnel_id,
+      options_json,
+      new.output_schema,
+    )
+    .execute(&mut *conn)
+    .await?;
   }
   // A random token is hashed and dropped: the key is presented by id
   // in-process, never as a bearer.
@@ -636,7 +615,7 @@ pub async fn start_for_incident(state: &AppState, org: Uuid, incident: Uuid) -> 
   if !row.agent_incidents || !state.ai.configured(org).await? {
     return Ok(false);
   }
-  if let Err(error) = crate::billing::agent::credit(state, org).await {
+  if let Err(error) = state.billing.agent_credit(state, org).await {
     tracing::info!(%error, %incident, "the incident agent does not start");
     return Ok(false);
   }
@@ -1104,13 +1083,19 @@ mod tests {
     .unwrap()
     .server;
     config.stripe_secret_key = None;
-    config.plans_enabled = None;
+    config.stripe_webhook_secret = None;
+    config.stripe_pro_price = None;
+    config.stripe_pro_usage_price = None;
+    config.stripe_team_price = None;
+    config.stripe_team_usage_price = None;
+    config.stripe_agent_price = None;
+    config.edition = crate::config::Edition::SelfHosted;
     let pool = sqlx::PgPool::connect_lazy("postgres://unused/unused").unwrap();
     let state = AppState::new(pool, config).unwrap();
 
     let ceiling = Budget::ceiling(&state.effective_limits("free"));
     assert!(
-      ceiling.cents > crate::plans::Plan::Free.limits().agent_monthly_cents,
+      ceiling.cents > crate::cloud::QuotaPolicy::cloud(90).limits("free").agent_monthly_cents,
       "self-hosted agent ceiling ({} cents) must exceed Free plan cap",
       ceiling.cents
     );

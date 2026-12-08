@@ -219,7 +219,7 @@ pub fn validate_base_url_with_policy(raw: &str, policy: &crate::egress::EgressPo
 /// # Errors
 /// Human-readable validation error when the URL is invalid or targets cloud IMDS.
 pub fn validate_operator_base_url(raw: &str, allow_metadata: bool) -> Result<url::Url, String> {
-  let policy = crate::egress::EgressPolicy::operator_ai(allow_metadata);
+  let policy = crate::egress::EgressPolicy::default().for_operator_ai(allow_metadata);
   validate_base_url_with_policy(raw, &policy)
 }
 
@@ -351,7 +351,6 @@ pub struct Ai {
   /// The server's own provider client, which plans meter; `None` leaves AI to
   /// organizations that stored an AI provider configuration of their own.
   server: Option<Client>,
-  server_provider: Provider,
   db: PgPool,
   keys: OrgKeys,
   pub model: String,
@@ -359,9 +358,7 @@ pub struct Ai {
   pub triage_model: String,
   diagnosis_effort: Effort,
   pub agent_effort: Effort,
-  plans_enabled: bool,
-  email_enabled: bool,
-  retention_days: u32,
+  quotas: crate::cloud::QuotaPolicy,
 }
 
 impl std::fmt::Debug for Ai {
@@ -418,7 +415,7 @@ pub struct Key {
   pub own: bool,
   /// For the agent on a plan that bills its cost past the credit: how to
   /// split a call's cost between the two.
-  pub billed: Option<crate::billing::agent::Billed>,
+  pub billed: Option<crate::cloud::billing::agent::Billed>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -637,8 +634,8 @@ pub(crate) fn change_event_summary(metadata: &Value) -> Option<String> {
 /// Loads up to 20 recent `change_events` for `(org_id, project_id)` from the
 /// last 24 hours, newest first, for failure correlation.
 pub(crate) async fn recent_change_events(db: &PgPool, org_id: Uuid, project_id: Uuid) -> Vec<RecentChangeEvent> {
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let rows = sqlx::query_as::<_, RecentChangeEventRow>(
+  let rows = sqlx::query_as!(
+    RecentChangeEventRow,
     "SELECT kind, title, version, environment, commit_sha, url, source, metadata, occurred_at, created_at
      FROM change_events
      WHERE org_id = $1
@@ -646,9 +643,9 @@ pub(crate) async fn recent_change_events(db: &PgPool, org_id: Uuid, project_id: 
        AND (occurred_at >= now() - interval '24 hours' OR created_at >= now() - interval '24 hours')
      ORDER BY occurred_at DESC, id DESC
      LIMIT 20",
+    org_id,
+    project_id,
   )
-  .bind(org_id)
-  .bind(project_id)
   .fetch_all(db)
   .await;
 
@@ -713,8 +710,8 @@ fn non_empty(value: Option<String>) -> Option<String> {
   value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
 }
 
-fn allow_metadata_from(env: &impl Fn(&str) -> Option<String>) -> bool {
-  non_empty(env("FERRICHECK_EGRESS_ALLOW_METADATA")).map_or_else(crate::egress::runtime_allow_metadata, |v| {
+fn allow_metadata_from(config: &crate::config::ServerConfig, env: &impl Fn(&str) -> Option<String>) -> bool {
+  non_empty(env("FERRICHECK_EGRESS_ALLOW_METADATA")).map_or(config.egress.allow_metadata, |v| {
     matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "on" | "yes")
   })
 }
@@ -724,8 +721,8 @@ pub(crate) fn resolve_provider(
   config: &crate::config::ServerConfig,
   env: impl Fn(&str) -> Option<String>,
 ) -> ResolvedProvider {
-  let allow_metadata = allow_metadata_from(&env);
-  let policy = crate::egress::EgressPolicy::operator_ai(allow_metadata);
+  let allow_metadata = allow_metadata_from(config, &env);
+  let policy = config.egress_policy().for_operator_ai(allow_metadata);
   resolve_provider_with_policy(config, env, &policy)
 }
 
@@ -735,6 +732,7 @@ pub(crate) fn resolve_provider_with_policy(
   operator_policy: &crate::egress::EgressPolicy,
 ) -> ResolvedProvider {
   let provider = match non_empty(env("FERRICHECK_AI_PROVIDER"))
+    .or_else(|| non_empty(config.ai_provider.clone()))
     .as_deref()
     .map(str::to_ascii_lowercase)
     .as_deref()
@@ -751,15 +749,15 @@ pub(crate) fn resolve_provider_with_policy(
     },
   };
 
-  let base_url_env = non_empty(env("FERRICHECK_AI_BASE_URL")).and_then(|raw| {
-    match validate_base_url_with_policy(&raw, operator_policy) {
+  let base_url_env = non_empty(env("FERRICHECK_AI_BASE_URL"))
+    .or_else(|| non_empty(config.ai_base_url.clone()))
+    .and_then(|raw| match validate_base_url_with_policy(&raw, operator_policy) {
       Ok(parsed) => Some(parsed),
       Err(error) => {
         tracing::warn!(%error, url = raw, "ignoring invalid or refused FERRICHECK_AI_BASE_URL");
         None
       },
-    }
-  });
+    });
 
   let custom_ai_url = config.ai_url.as_str().trim_end_matches('/') != DEFAULT_ANTHROPIC_URL;
   let default_anthropic = url::Url::parse(DEFAULT_ANTHROPIC_URL).unwrap_or_else(|_| config.ai_url.clone());
@@ -767,7 +765,9 @@ pub(crate) fn resolve_provider_with_policy(
   match provider {
     Provider::Anthropic => {
       let url = base_url_env.unwrap_or_else(|| config.ai_url.clone());
-      let api_key = non_empty(env("FERRICHECK_AI_API_KEY")).or_else(|| non_empty(config.anthropic_api_key.clone()));
+      let api_key = non_empty(env("FERRICHECK_AI_API_KEY"))
+        .or_else(|| non_empty(config.ai_api_key.clone()))
+        .or_else(|| non_empty(config.anthropic_api_key.clone()));
       let server_configured = api_key.is_some();
       let model = non_empty(env("FERRICHECK_AI_MODEL")).unwrap_or_else(|| config.ai_model.clone());
       let agent_model = non_empty(env("FERRICHECK_AI_AGENT_MODEL")).unwrap_or_else(|| config.ai_agent_model.clone());
@@ -791,7 +791,10 @@ pub(crate) fn resolve_provider_with_policy(
         .or_else(|| custom_ai_url.then(|| config.ai_url.clone()))
         .unwrap_or(default_openai);
       let has_custom_base_url = url.as_str().trim_end_matches('/') != DEFAULT_OPENAI_URL;
-      let api_key = non_empty(env("FERRICHECK_AI_API_KEY")).or_else(|| non_empty(env("OPENAI_API_KEY")));
+      let api_key = non_empty(env("FERRICHECK_AI_API_KEY"))
+        .or_else(|| non_empty(config.ai_api_key.clone()))
+        .or_else(|| non_empty(env("OPENAI_API_KEY")))
+        .or_else(|| non_empty(config.openai_api_key.clone()));
       let server_configured = api_key.is_some() || has_custom_base_url;
       let cli_model = non_empty(Some(config.ai_model.clone())).filter(|m| m != DEFAULT_ANTHROPIC_MODEL);
       let cli_agent_model =
@@ -831,9 +834,18 @@ fn resolve_bedrock_provider(
   custom_ai_url: bool,
   default_anthropic: url::Url,
 ) -> ResolvedProvider {
-  let region = non_empty(env("FERRICHECK_AWS_REGION"))
-    .or_else(|| non_empty(env("AWS_REGION")))
-    .or_else(|| non_empty(env("AWS_DEFAULT_REGION")))
+  // Never silently inherit S3 storage's `AWS_*` credentials/region when a
+  // custom S3-compatible `AWS_ENDPOINT` (e.g. MinIO/R2) is configured.
+  let custom_s3_endpoint = non_empty(env("AWS_ENDPOINT")).is_some();
+
+  let region = non_empty(env("FERRICHECK_BEDROCK_REGION"))
+    .or_else(|| non_empty(config.bedrock_region.clone()))
+    .or_else(|| non_empty(env("FERRICHECK_AWS_REGION")))
+    .or_else(|| {
+      (!custom_s3_endpoint)
+        .then(|| non_empty(env("AWS_REGION")).or_else(|| non_empty(env("AWS_DEFAULT_REGION"))))
+        .flatten()
+    })
     .unwrap_or_else(|| DEFAULT_BEDROCK_REGION.to_owned());
   let default_bedrock = url::Url::parse(&format!("https://bedrock-runtime.{region}.amazonaws.com"))
     .unwrap_or_else(|_| config.ai_url.clone());
@@ -841,9 +853,27 @@ fn resolve_bedrock_provider(
     .or_else(|| custom_ai_url.then(|| config.ai_url.clone()))
     .unwrap_or(default_bedrock);
   let bedrock_auth = non_empty(env("AWS_BEARER_TOKEN_BEDROCK"))
+    .or_else(|| non_empty(config.bedrock_bearer_token.clone()))
     .or_else(|| non_empty(env("FERRICHECK_AI_API_KEY")))
+    .or_else(|| non_empty(config.ai_api_key.clone()))
     .map(bedrock::BedrockAuth::Bearer)
     .or_else(|| {
+      let access_key_id = non_empty(env("FERRICHECK_BEDROCK_ACCESS_KEY_ID"))
+        .or_else(|| non_empty(config.bedrock_access_key_id.clone()))?;
+      let secret_access_key = non_empty(env("FERRICHECK_BEDROCK_SECRET_ACCESS_KEY"))
+        .or_else(|| non_empty(config.bedrock_secret_access_key.clone()))?;
+      let session_token =
+        non_empty(env("FERRICHECK_BEDROCK_SESSION_TOKEN")).or_else(|| non_empty(config.bedrock_session_token.clone()));
+      Some(bedrock::BedrockAuth::SigV4 {
+        access_key_id,
+        secret_access_key,
+        session_token,
+      })
+    })
+    .or_else(|| {
+      if custom_s3_endpoint {
+        return None;
+      }
       let access_key_id = non_empty(env("AWS_ACCESS_KEY_ID"))?;
       let secret_access_key = non_empty(env("AWS_SECRET_ACCESS_KEY"))?;
       let session_token = non_empty(env("AWS_SESSION_TOKEN"));
@@ -923,7 +953,7 @@ impl Ai {
     config: &crate::config::ServerConfig,
     env: impl Fn(&str) -> Option<String>,
   ) -> Self {
-    let allow_metadata = allow_metadata_from(&env);
+    let allow_metadata = allow_metadata_from(config, &env);
     let operator_policy = egress.policy().for_operator_ai(allow_metadata);
     let resolved = resolve_provider_with_policy(config, env, &operator_policy);
     let operator_transport = match crate::egress::Egress::with_policy(operator_policy) {
@@ -960,7 +990,6 @@ impl Ai {
     };
     Self {
       server,
-      server_provider: resolved.provider,
       http,
       egress,
       anthropic_url: resolved.anthropic_url,
@@ -971,18 +1000,12 @@ impl Ai {
       triage_model: resolved.triage_model,
       diagnosis_effort: config.ai_diagnosis_effort,
       agent_effort: config.ai_agent_effort,
-      plans_enabled: config.plans_active(),
-      email_enabled: config.smtp_url.is_some(),
-      retention_days: config.retention_days,
+      quotas: crate::cloud::QuotaPolicy::from_config(config),
     }
   }
 
-  fn effective_limits(&self, plan: &str) -> crate::plans::Limits {
-    if self.plans_enabled {
-      crate::plans::limits(plan)
-    } else {
-      crate::plans::unrestricted(self.retention_days)
-    }
+  fn effective_limits(&self, plan: &str) -> crate::cloud::Limits {
+    self.quotas.limits(plan)
   }
 
   /// Whether the server has a usable AI provider configured (including a
@@ -1105,18 +1128,18 @@ impl Ai {
     }
   }
 
-  /// The key `org`'s calls go out with: `org_ai_config` first, then legacy
-  /// `organizations.anthropic_key`, else the server's provider.
+  /// The key `org`'s calls go out with: `org_ai_config` first, else the
+  /// server's provider.
   ///
   /// # Errors
   /// [`Error::NotConfigured`] when there is neither.
   pub async fn key_for(&self, org: Uuid) -> Result<Key, Error> {
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    let org_row = sqlx::query_as::<_, OrgAiConfigRow>(
+    let org_row = sqlx::query_as!(
+      OrgAiConfigRow,
       "SELECT provider, auth_mode, model, agent_model, triage_model, base_url, aws_region, credentials_encrypted
        FROM org_ai_config WHERE org_id = $1",
+      org,
     )
-    .bind(org)
     .fetch_optional(&self.db)
     .await?;
 
@@ -1158,32 +1181,6 @@ impl Ai {
       });
     }
 
-    let sealed = sqlx::query_scalar!("SELECT anthropic_key FROM organizations WHERE id = $1", org)
-      .fetch_optional(&self.db)
-      .await?
-      .flatten();
-    if let Some(sealed) = sealed {
-      let key = String::from_utf8(self.keys.open(org, Purpose::AnthropicKey, &sealed).await?)
-        .map_err(|_| anyhow::anyhow!("the organization's Anthropic key is not text"))?;
-      let (model, agent_model, triage_model) = if self.server_provider == Provider::Anthropic {
-        (self.model.clone(), self.agent_model.clone(), self.triage_model.clone())
-      } else {
-        (
-          DEFAULT_ANTHROPIC_MODEL.to_owned(),
-          DEFAULT_ANTHROPIC_AGENT_MODEL.to_owned(),
-          DEFAULT_ANTHROPIC_TRIAGE_MODEL.to_owned(),
-        )
-      };
-      return Ok(Key {
-        client: Client::new(self.http.clone(), &self.anthropic_url, key),
-        model,
-        agent_model,
-        triage_model,
-        own: true,
-        billed: None,
-      });
-    }
-
     self
       .server
       .clone()
@@ -1202,13 +1199,13 @@ impl Ai {
   /// `org` without decrypting credentials.
   ///
   /// # Errors
-  /// Database errors reading `org_ai_config` or `organizations`.
+  /// Database errors reading `org_ai_config`.
   pub async fn agent_model_for(&self, org: Uuid) -> Result<String, Error> {
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    let org_row = sqlx::query_as::<_, OrgAiModelRow>(
+    let org_row = sqlx::query_as!(
+      OrgAiModelRow,
       "SELECT provider, model, agent_model, triage_model, base_url FROM org_ai_config WHERE org_id = $1",
+      org,
     )
-    .bind(org)
     .fetch_optional(&self.db)
     .await?;
 
@@ -1225,44 +1222,22 @@ impl Ai {
       return Ok(agent_model);
     }
 
-    if self.server_provider != Provider::Anthropic {
-      let has_legacy = sqlx::query_scalar!(
-        r#"SELECT anthropic_key IS NOT NULL AS "set!" FROM organizations WHERE id = $1"#,
-        org
-      )
-      .fetch_optional(&self.db)
-      .await?
-      .unwrap_or(false);
-      if has_legacy {
-        return Ok(DEFAULT_ANTHROPIC_AGENT_MODEL.to_owned());
-      }
-    }
-
     Ok(self.agent_model.clone())
   }
 
-  /// Whether `org` can make calls at all, by either its own provider config,
-  /// a legacy Anthropic key, or the server provider.
+  /// Whether `org` can make calls at all, by either its own provider config
+  /// or the server provider.
   pub async fn configured(&self, org: Uuid) -> Result<bool, Error> {
     if self.server.is_some() {
       return Ok(true);
     }
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    let has_org_config: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM org_ai_config WHERE org_id = $1)")
-      .bind(org)
-      .fetch_one(&self.db)
-      .await?;
-    if has_org_config {
-      return Ok(true);
-    }
     Ok(
       sqlx::query_scalar!(
-        r#"SELECT anthropic_key IS NOT NULL AS "set!" FROM organizations WHERE id = $1"#,
-        org
+        r#"SELECT EXISTS (SELECT 1 FROM org_ai_config WHERE org_id = $1) AS "exists!""#,
+        org,
       )
-      .fetch_optional(&self.db)
-      .await?
-      .unwrap_or(false),
+      .fetch_one(&self.db)
+      .await?,
     )
   }
 
@@ -1272,7 +1247,7 @@ impl Ai {
   /// # Errors
   /// [`Error::EmailVerificationRequired`] when no active owner has verified their email.
   pub async fn require_verified_owner(&self, org: Uuid) -> Result<(), Error> {
-    if !self.plans_enabled || !self.email_enabled {
+    if !self.quotas.requires_verified_owner() {
       return Ok(());
     }
     let verified = sqlx::query_scalar!(
@@ -1303,14 +1278,14 @@ impl Ai {
     }
     self.require_verified_owner(org).await?;
     let row = sqlx::query!(
-      r#"SELECT o.plan,
+      r#"SELECT coalesce(b.plan, 'free') AS "plan!",
                 (SELECT count(*) FROM ai_calls a
                  WHERE a.org_id = o.id AND a.feature = 'diagnosis' AND NOT a.own_key
                    AND a.at >= date_trunc('month', now(), 'UTC'))::bigint AS "calls!",
                 (SELECT coalesce(sum(a.cost_micros), 0) FROM ai_calls a
                  WHERE a.org_id = o.id AND a.feature = 'diagnosis' AND NOT a.own_key
                    AND a.at >= date_trunc('month', now(), 'UTC'))::bigint AS "spent!"
-         FROM organizations o WHERE o.id = $1"#,
+         FROM organizations o LEFT JOIN organization_billing b ON b.org_id = o.id WHERE o.id = $1"#,
       org
     )
     .fetch_one(&self.db)
@@ -1389,9 +1364,14 @@ impl Ai {
   /// # Errors
   /// [`Error::RateLimited`].
   pub async fn hourly(&self, org: Uuid) -> Result<(), Error> {
-    let plan = sqlx::query_scalar!("SELECT plan FROM organizations WHERE id = $1", org)
-      .fetch_one(&self.db)
-      .await?;
+    let plan = sqlx::query_scalar!(
+      r#"SELECT coalesce(b.plan, 'free') AS "plan!"
+         FROM organizations o LEFT JOIN organization_billing b ON b.org_id = o.id
+         WHERE o.id = $1"#,
+      org
+    )
+    .fetch_one(&self.db)
+    .await?;
     let quota = Quota {
       name: "ai",
       limit: self.effective_limits(&plan).ai_calls_per_hour,
@@ -1413,11 +1393,12 @@ impl Ai {
   }
 
   async fn is_org_keyless_local(&self, org: Uuid) -> bool {
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    sqlx::query_scalar(
-      "SELECT EXISTS (SELECT 1 FROM org_ai_config WHERE org_id = $1 AND provider = 'openai' AND auth_mode = 'none')",
+    sqlx::query_scalar!(
+      r#"SELECT EXISTS (
+           SELECT 1 FROM org_ai_config WHERE org_id = $1 AND provider = 'openai' AND auth_mode = 'none'
+         ) AS "exists!""#,
+      org,
     )
-    .bind(org)
     .fetch_one(&self.db)
     .await
     .unwrap_or(false)
@@ -1631,7 +1612,7 @@ pub struct Recorded<'a> {
   pub request_id: Option<&'a str>,
   pub took: Duration,
   pub own: bool,
-  pub billed: Option<crate::billing::agent::Billed>,
+  pub billed: Option<crate::cloud::billing::agent::Billed>,
 }
 
 /// Unwraps an optional Markdown ```json ... ``` code fence so local
@@ -2469,6 +2450,52 @@ mod tests {
     assert!(
       !denied_ai.has_server_key(),
       "operator AI must honor deny_cidrs from runtime egress policy"
+    );
+  }
+
+  #[test]
+  fn bedrock_is_decoupled_from_custom_s3_endpoint_aws_env_vars() {
+    let mut config = base_config();
+
+    // When AWS_ENDPOINT is set for MinIO/R2 S3 storage, Bedrock must NOT silently
+    // inherit AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_REGION.
+    let s3_isolated = resolve_provider(
+      &config,
+      env_from(&[
+        ("FERRICHECK_AI_PROVIDER", "bedrock"),
+        ("AWS_ENDPOINT", "http://minio:9000"),
+        ("AWS_REGION", "auto"),
+        ("AWS_ACCESS_KEY_ID", "minioadmin"),
+        ("AWS_SECRET_ACCESS_KEY", "minioadmin"),
+      ]),
+    );
+    assert!(!s3_isolated.server_configured);
+    assert_eq!(s3_isolated.bedrock_auth, None);
+    assert_eq!(s3_isolated.bedrock_region.as_deref(), Some("us-east-1"));
+
+    // Dedicated FERRICHECK_BEDROCK_* ServerConfig fields work even alongside AWS_ENDPOINT.
+    config.ai_provider = Some("bedrock".to_owned());
+    config.bedrock_region = Some("eu-west-1".to_owned());
+    config.bedrock_access_key_id = Some("AKIABEDROCK".to_owned());
+    config.bedrock_secret_access_key = Some("bedrock-secret".to_owned());
+    let dedicated = resolve_provider(
+      &config,
+      env_from(&[
+        ("AWS_ENDPOINT", "http://minio:9000"),
+        ("AWS_REGION", "auto"),
+        ("AWS_ACCESS_KEY_ID", "minioadmin"),
+        ("AWS_SECRET_ACCESS_KEY", "minioadmin"),
+      ]),
+    );
+    assert!(dedicated.server_configured);
+    assert_eq!(dedicated.bedrock_region.as_deref(), Some("eu-west-1"));
+    assert_eq!(
+      dedicated.bedrock_auth,
+      Some(bedrock::BedrockAuth::SigV4 {
+        access_key_id: "AKIABEDROCK".to_owned(),
+        secret_access_key: "bedrock-secret".to_owned(),
+        session_token: None,
+      })
     );
   }
 }

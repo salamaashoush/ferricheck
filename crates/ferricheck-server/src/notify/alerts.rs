@@ -273,17 +273,16 @@ pub async fn incident_detached(tx: &mut Transaction<'_, Postgres>, incident: Uui
   .execute(&mut **tx)
   .await?;
   if resumed.rows_affected() == 0 {
-    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-    let row = sqlx::query_as::<_, (String, i64)>(
-      "SELECT i.status, (SELECT count(*) FROM escalation_runs e WHERE e.incident_id = i.id)
-       FROM incidents i
-       WHERE i.id = $1",
+    let row = sqlx::query!(
+      r#"SELECT i.status, (SELECT count(*) FROM escalation_runs e WHERE e.incident_id = i.id) AS "existing_runs!"
+         FROM incidents i
+         WHERE i.id = $1"#,
+      incident,
     )
-    .bind(incident)
     .fetch_optional(&mut **tx)
     .await?;
-    if let Some((status, existing_runs)) = row
-      && should_start_escalation_on_detach(resumed.rows_affected(), Some(status.as_str()), existing_runs)
+    if let Some(row) = row
+      && should_start_escalation_on_detach(resumed.rows_affected(), Some(row.status.as_str()), row.existing_runs)
     {
       incident_opened(tx, incident).await?;
     }

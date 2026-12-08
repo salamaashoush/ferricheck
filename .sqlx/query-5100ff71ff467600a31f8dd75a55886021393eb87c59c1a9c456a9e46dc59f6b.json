@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT regions, updated_at FROM visual_masks\n     WHERE project_id = $1 AND test_id = $2 AND name = $3 AND browser = $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "regions",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "visual_masks",
+            "name": "regions"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "visual_masks",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "5100ff71ff467600a31f8dd75a55886021393eb87c59c1a9c456a9e46dc59f6b"
+}

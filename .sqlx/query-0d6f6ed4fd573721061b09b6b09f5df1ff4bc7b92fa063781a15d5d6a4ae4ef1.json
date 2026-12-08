@@ -1,0 +1,205 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT k.id, k.org_id, k.role, k.scopes, cr.org_actions AS \"custom_org?\", cr.project_actions AS \"custom_project?\",\n              k.last_used_at, coalesce(b.plan, 'free') AS \"plan!\", k.oidc_claims, k.agent_run_id,\n              p.id AS \"policy_id?\", p.provider AS \"provider?\", p.project_id AS \"policy_project?\",\n              p.scopes AS \"policy_scopes?\",\n              ARRAY(SELECT t.environment_id FROM trust_policy_environments t WHERE t.policy_id = p.id) AS \"policy_environments?\",\n              p.conditions AS \"policy_conditions?\",\n              CASE WHEN k.role IN ('owner', 'admin')\n                    AND EXISTS (SELECT 1 FROM projects pr WHERE pr.org_id = k.org_id AND pr.deleted_at IS NOT NULL)\n                   THEN coalesce((SELECT array_agg(pr.id ORDER BY pr.id) FROM projects pr\n                                  WHERE pr.org_id = k.org_id AND pr.deleted_at IS NULL), '{}')\n              END AS \"live_projects: Vec<Uuid>\"\n       FROM api_keys k\n       JOIN organizations o ON o.id = k.org_id AND o.deletion_requested_at IS NULL\n       LEFT JOIN organization_billing b ON b.org_id = o.id\n       LEFT JOIN org_roles cr ON cr.id = k.custom_role_id\n       LEFT JOIN trust_policies p ON p.id = k.trust_policy_id AND p.enabled AND EXISTS (\n         SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.archived_at IS NULL AND pr.deleted_at IS NULL)\n       WHERE k.token_hash = $1 AND k.agent_run_id IS NULL AND k.revoked_at IS NULL\n         AND (k.expires_at IS NULL OR k.expires_at > now())",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "scopes",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "custom_org?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "org_actions"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "custom_project?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "org_roles",
+            "name": "project_actions"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "last_used_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "last_used_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "plan!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "oidc_claims",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "oidc_claims"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "agent_run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "api_keys",
+            "name": "agent_run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "policy_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "provider?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "policy_project?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "policy_scopes?",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "scopes"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "policy_environments?",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "policy_conditions?",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "trust_policies",
+            "name": "conditions"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "live_projects: Vec<Uuid>",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      null
+    ]
+  },
+  "hash": "0d6f6ed4fd573721061b09b6b09f5df1ff4bc7b92fa063781a15d5d6a4ae4ef1"
+}

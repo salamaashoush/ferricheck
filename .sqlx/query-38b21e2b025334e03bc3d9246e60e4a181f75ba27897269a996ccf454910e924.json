@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id FROM suite_runs r JOIN projects p ON p.id = r.project_id\n     WHERE ($6::uuid IS NULL OR p.org_id = $6) AND p.deleted_at IS NULL\n       AND ($1::uuid[] IS NULL OR r.project_id = ANY($1)) AND r.id < $2\n       AND ($3::text IS NULL OR r.branch LIKE $3) AND ($4::text IS NULL OR r.status = $4)\n       AND ($7::uuid IS NULL OR r.suite_id = $7) AND ($8::text IS NULL OR r.commit_sha LIKE $8)\n       AND ($9::text IS NULL OR r.trigger = $9)\n       AND ($10::text IS NULL OR r.browser = $10)\n       AND ($11::text IS NULL OR r.build_id = $11)\n     ORDER BY r.id DESC LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "38b21e2b025334e03bc3d9246e60e4a181f75ba27897269a996ccf454910e924"
+}

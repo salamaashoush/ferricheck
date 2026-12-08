@@ -8,7 +8,7 @@
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode, header};
-use ferricheck_server::config::{Email, Role, ServerConfig, Signup};
+use ferricheck_server::config::{Edition, EgressConfig, Email, Role, ServerConfig, Signup};
 use ferricheck_server::{AppState, api};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -117,8 +117,17 @@ pub fn config(database_url: String) -> ServerConfig {
     email: Email::Off,
     mail_from: "ferricheck <alerts@example.com>".to_owned(),
     invitation_seconds: 604_800,
+    ai_provider: None,
+    ai_api_key: None,
     anthropic_api_key: None,
+    openai_api_key: None,
+    bedrock_region: None,
+    bedrock_access_key_id: None,
+    bedrock_secret_access_key: None,
+    bedrock_session_token: None,
+    bedrock_bearer_token: None,
     ai_model: "test".to_owned(),
+    ai_base_url: None,
     ai_url: "https://api.anthropic.com".parse().unwrap(),
     ai_agent_model: "test".to_owned(),
     ai_triage_model: "test-triage".to_owned(),
@@ -132,7 +141,7 @@ pub fn config(database_url: String) -> ServerConfig {
     google_client_secret: None,
     oauth_test_base: None,
     vendor_test_base: None,
-    plans_enabled: Some(cfg!(feature = "cloud")),
+    edition: Edition::Cloud,
     admin_email: None,
     admin_password: None,
     stripe_secret_key: None,
@@ -150,6 +159,7 @@ pub fn config(database_url: String) -> ServerConfig {
     trust_proxy: false,
     auth_attempts: 20,
     allow_private_egress: true,
+    egress: EgressConfig::default(),
     dns_resolver: None,
     internal_url: None,
     recording_max_minutes: 15,
@@ -168,6 +178,34 @@ pub fn config(database_url: String) -> ServerConfig {
     metrics_bind: None,
     sandbox_image: None,
   }
+}
+
+/// Upserts `organization_billing.assigned_plan` for an organization identified by id.
+pub async fn assign_plan(pool: &PgPool, org_id: uuid::Uuid, plan: &str) {
+  sqlx::query(
+    "INSERT INTO organization_billing (org_id, assigned_plan)
+     VALUES ($1, $2)
+     ON CONFLICT (org_id) DO UPDATE SET assigned_plan = EXCLUDED.assigned_plan",
+  )
+  .bind(org_id)
+  .bind(plan)
+  .execute(pool)
+  .await
+  .unwrap();
+}
+
+/// Upserts `organization_billing.assigned_plan` for an organization identified by slug.
+pub async fn assign_plan_by_slug(pool: &PgPool, slug: &str, plan: &str) {
+  sqlx::query(
+    "INSERT INTO organization_billing (org_id, assigned_plan)
+     SELECT id, $2 FROM organizations WHERE slug = $1
+     ON CONFLICT (org_id) DO UPDATE SET assigned_plan = EXCLUDED.assigned_plan",
+  )
+  .bind(slug)
+  .bind(plan)
+  .execute(pool)
+  .await
+  .unwrap();
 }
 
 pub struct TestApp {

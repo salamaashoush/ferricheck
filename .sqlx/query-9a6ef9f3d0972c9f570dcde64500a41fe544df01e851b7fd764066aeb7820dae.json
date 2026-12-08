@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS (\n         SELECT u.org_id, u.hour, u.location_id, u.kind, u.browser, u.worker_ms - u.reported_ms AS delta\n         FROM usage_hourly u\n         WHERE u.hour <= $1 AND u.public AND u.browser <> '' AND u.worker_ms > u.reported_ms\n           AND ($2::uuid IS NULL OR u.org_id = $2)\n           -- An hour closed again whose report already went: its time waits for the next hour.\n           AND NOT EXISTS (SELECT 1 FROM billing_usage_reports r\n                           WHERE r.org_id = u.org_id AND r.hour = $1 AND r.meter = 'browser' AND r.status <> 'pending')\n         FOR UPDATE OF u\n       ),\n       marked AS (\n         UPDATE usage_hourly u SET reported_ms = u.reported_ms + d.delta\n         FROM due d\n         WHERE u.org_id = d.org_id AND u.hour = d.hour AND u.location_id = d.location_id AND u.kind = d.kind\n           AND u.browser = d.browser\n       ),\n       billable AS (\n         SELECT d.org_id, b.stripe_customer_id AS customer, round(sum(d.delta) / 1000.0)::bigint AS seconds\n         FROM due d JOIN organization_billing b ON b.org_id = d.org_id\n         WHERE b.assigned_plan IS NULL AND b.stripe_customer_id IS NOT NULL\n           AND d.hour >= b.billing_billable_from\n           AND (b.billing_usage_until IS NULL OR d.hour + interval '1 hour' <= b.billing_usage_until)\n         GROUP BY d.org_id, b.stripe_customer_id\n       )\n       INSERT INTO billing_usage_reports (org_id, hour, meter, seconds, customer)\n       SELECT org_id, $1, 'browser', seconds, customer FROM billable WHERE seconds > 0\n       ON CONFLICT (org_id, hour, meter) DO UPDATE SET seconds = billing_usage_reports.seconds + EXCLUDED.seconds",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9a6ef9f3d0972c9f570dcde64500a41fe544df01e851b7fd764066aeb7820dae"
+}

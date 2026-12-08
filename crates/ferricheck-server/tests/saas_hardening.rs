@@ -19,17 +19,18 @@ use axum::{Json, Router};
 use chrono::{Duration, Utc};
 use common::TestApp;
 use ferricheck_server::ai::Error as AiError;
-use ferricheck_server::billing::subscription::{Snapshot, apply as apply_subscription};
+use ferricheck_server::cloud::Plan;
+use ferricheck_server::cloud::billing::subscription::{Snapshot, apply as apply_subscription};
+use ferricheck_server::config::Edition;
 use ferricheck_server::engine::maintenance::apply_org_retention;
 use ferricheck_server::engine::scheduler::schedule_due;
-use ferricheck_server::plans::Plan;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 fn cloud_app(pool: PgPool, smtp: bool, ai_key: bool) -> TestApp {
   TestApp::with(pool, |cfg| {
-    cfg.plans_enabled = Some(true);
+    cfg.edition = Edition::Cloud;
     if smtp {
       cfg.smtp_url = Some("smtp://127.0.0.1:2525".to_owned());
     }
@@ -57,9 +58,6 @@ async fn org_id_of(pool: &PgPool, slug: &str) -> Uuid {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn max_members_enforced_across_invite_join_and_scim(pool: PgPool) {
-  if !cfg!(feature = "cloud") {
-    return;
-  }
   let app = cloud_app(pool.clone(), false, false);
   let (owner_cookie, org) = app.signup("owner@quota.test", "Quota Org").await;
   let org_id = org_id_of(&pool, &org).await;
@@ -182,9 +180,9 @@ async fn max_members_enforced_across_invite_join_and_scim(pool: PgPool) {
     .await;
   assert_eq!(scim_res.status, StatusCode::PAYMENT_REQUIRED);
 
-  // Self-hosted (`plans_enabled = false`) stays unrestricted.
+  // Self-hosted (`Edition::SelfHosted`) stays unrestricted.
   let self_hosted = TestApp::with(pool.clone(), |cfg| {
-    cfg.plans_enabled = Some(false);
+    cfg.edition = Edition::SelfHosted;
   });
   let sh_inv = self_hosted
     .post(
@@ -198,9 +196,6 @@ async fn max_members_enforced_across_invite_join_and_scim(pool: PgPool) {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn verified_email_gates_and_free_org_cap(pool: PgPool) {
-  if !cfg!(feature = "cloud") {
-    return;
-  }
   let app = cloud_app(pool.clone(), true, true);
   let (cookie, org) = app.signup("unverified@gates.test", "First Org").await;
   let org_id = org_id_of(&pool, &org).await;
@@ -255,7 +250,7 @@ async fn verified_email_gates_and_free_org_cap(pool: PgPool) {
     Err(AiError::EmailVerificationRequired)
   ));
   assert!(matches!(
-    ferricheck_server::billing::agent::credit(&app.state, org_id).await,
+    app.state.billing.agent_credit(&app.state, org_id).await,
     Err(AiError::EmailVerificationRequired)
   ));
 
@@ -466,12 +461,9 @@ async fn start_fake_stripe() -> (String, Arc<Mutex<FakeStripe>>) {
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn stripe_idempotency_trial_chaining_and_double_subscription_safety(pool: PgPool) {
-  if !cfg!(feature = "cloud") {
-    return;
-  }
   let (stripe_url, fake) = start_fake_stripe().await;
   let app = TestApp::with(pool.clone(), |cfg| {
-    cfg.plans_enabled = Some(true);
+    cfg.edition = Edition::Cloud;
     cfg.stripe_api_base = stripe_url.parse().unwrap();
     cfg.stripe_secret_key = Some("sk_test_hardening".to_owned());
     cfg.stripe_webhook_secret = Some("whsec_hardening".to_owned());
@@ -590,9 +582,6 @@ async fn stripe_idempotency_trial_chaining_and_double_subscription_safety(pool: 
 
 #[sqlx::test(migrations = "../../migrations")]
 async fn legal_slugs_readyz_slo_quota_retention_export_and_inbound_rate_limit(pool: PgPool) {
-  if !cfg!(feature = "cloud") {
-    return;
-  }
   let app = cloud_app(pool.clone(), false, false);
   let (cookie, org) = app.signup("ops@hardening.test", "Hardening Org").await;
   let org_id = org_id_of(&pool, &org).await;
@@ -602,15 +591,32 @@ async fn legal_slugs_readyz_slo_quota_retention_export_and_inbound_rate_limit(po
     .await
     .unwrap();
 
-  // 1. Reserved legal slugs are refused.
-  for slug in ["terms", "privacy", "security", "legal", "dpa"] {
+  // 1. Reserved app-route slugs are refused, while reclaimed marketing slugs
+  // (moved to ferricheck.com) are now usable by organizations.
+  for slug in ["api", "account", "login", "signup", "status"] {
     let res = app
-      .post("/api/v1/orgs", &cookie, json!({ "name": "Legal Co", "slug": slug }))
+      .post("/api/v1/orgs", &cookie, json!({ "name": "Reserved Co", "slug": slug }))
       .await;
     assert_eq!(
       res.status,
       StatusCode::UNPROCESSABLE_ENTITY,
       "reserved slug {slug} must be refused"
+    );
+  }
+  for reclaimed in [
+    "terms",
+    "privacy",
+    "security",
+    "pricing",
+    "dpa",
+    "legal",
+    "product",
+    "self-hosting",
+    "site",
+  ] {
+    assert!(
+      !ferricheck_server::api::orgs::RESERVED_ORG_SLUGS.contains(&reclaimed),
+      "reclaimed marketing/legal slug {reclaimed} must no longer be reserved"
     );
   }
 
@@ -780,4 +786,116 @@ async fn legal_slugs_readyz_slo_quota_retention_export_and_inbound_rate_limit(po
   .await
   .unwrap();
   assert_eq!(shutting_down.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// Regression test for B2: in `Edition::SelfHosted` with a server-wide AI key,
+/// spending more than `$1.00` on agent calls MUST NEVER hit `402 PaymentRequired`
+/// (`Error::CreditSpent`), and commercial billing / admin plan routes MUST NOT
+/// be mounted.
+#[sqlx::test(migrations = "../../migrations")]
+async fn self_hosted_server_ai_key_never_hits_dollar_paywall_and_billing_routes_unmounted(pool: PgPool) {
+  let app = TestApp::with(pool.clone(), |cfg| {
+    cfg.edition = Edition::SelfHosted;
+    cfg.anthropic_api_key = Some("sk-ant-selfhost-server-key".to_owned());
+  });
+  let (cookie, org) = app.signup("owner@selfhost.test", "SelfHost Org").await;
+  let org_id = org_id_of(&pool, &org).await;
+  let project_id: Uuid = sqlx::query_scalar("SELECT id FROM projects WHERE org_id = $1 LIMIT 1")
+    .bind(org_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+  // Record $5.00 of prior server-key agent spend in the current month (5x the
+  // Cloud Free $1.00 agent credit cap).
+  sqlx::query(
+    "INSERT INTO ai_calls (org_id, project_id, feature, subject_id, model, input_tokens, output_tokens,
+                           cache_write_tokens, cache_read_tokens, cost_micros, own_key, latency_ms)
+     VALUES ($1, $2, 'agent', $3, 'claude-sonnet-5-5', 100000, 50000, 0, 0, 5000000, false, 1200)",
+  )
+  .bind(org_id)
+  .bind(project_id)
+  .bind(Uuid::now_v7())
+  .execute(&pool)
+  .await
+  .unwrap();
+
+  // Neither pre-flight `agent_credit` nor turn-level `agent_allowance` may refuse.
+  let preflight = app
+    .state
+    .billing
+    .agent_credit(&app.state, org_id)
+    .await
+    .expect("self-hosted server AI key must never hit the $1.00 paywall");
+  assert!(!preflight.own);
+  assert!(preflight.billed.is_none());
+
+  let turn = app
+    .state
+    .billing
+    .agent_allowance(&app.state, org_id)
+    .await
+    .expect("self-hosted agent_allowance must never hit CreditSpent");
+  assert!(!turn.own);
+
+  // Commercial billing routes and cloud-only admin plan routes are unmounted in SelfHosted.
+  let billing_get = app.get(&format!("/api/v1/orgs/{org}/billing"), &cookie).await;
+  assert_eq!(billing_get.status, StatusCode::NOT_FOUND);
+  let admin_plan = app
+    .request(
+      Method::PATCH,
+      &format!("/api/v1/admin/organizations/{org_id}/plan"),
+      Some(&cookie),
+      Some(json!({ "plan": "team" })),
+    )
+    .await;
+  assert_eq!(admin_plan.status, StatusCode::NOT_FOUND);
+}
+
+/// Regression test for B3: `evaluate_all_slos` claims due rows with
+/// `FOR UPDATE OF s SKIP LOCKED` and stamps `last_evaluated_at = now()`,
+/// preventing duplicate back-to-back evaluations across replicas.
+#[sqlx::test(migrations = "../../migrations")]
+async fn slo_evaluation_stamps_last_evaluated_at_and_skips_recently_evaluated(pool: PgPool) {
+  let app = TestApp::with(pool.clone(), |cfg| {
+    cfg.edition = Edition::SelfHosted;
+  });
+  let (cookie, org) = app.signup("slo@replicas.test", "SLO Replicas Org").await;
+  let created = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/slos"),
+      &cookie,
+      json!({ "name": "Checkout Availability", "targetPct": 99.9 }),
+    )
+    .await;
+  assert_eq!(created.status, StatusCode::CREATED);
+  let slo_id: Uuid = created.body["id"].as_str().unwrap().parse().unwrap();
+
+  let before: Option<chrono::DateTime<Utc>> = sqlx::query_scalar("SELECT last_evaluated_at FROM slos WHERE id = $1")
+    .bind(slo_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  assert!(before.is_none());
+
+  let _first = ferricheck_server::engine::slos::evaluate_all_slos(&pool).await.unwrap();
+
+  let after: Option<chrono::DateTime<Utc>> = sqlx::query_scalar("SELECT last_evaluated_at FROM slos WHERE id = $1")
+    .bind(slo_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+  let after = after.expect("evaluate_all_slos must stamp last_evaluated_at");
+
+  // Second immediate call (simulating a second replica ticking right after)
+  // skips the recently evaluated SLO and leaves last_evaluated_at unchanged.
+  tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+  let _second = ferricheck_server::engine::slos::evaluate_all_slos(&pool).await.unwrap();
+  let after_second: Option<chrono::DateTime<Utc>> =
+    sqlx::query_scalar("SELECT last_evaluated_at FROM slos WHERE id = $1")
+      .bind(slo_id)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
+  assert_eq!(after_second, Some(after));
 }

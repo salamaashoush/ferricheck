@@ -148,11 +148,7 @@ async fn a_public_pool_takes_only_sandboxed_workers(pool: PgPool) {
   let org = org_id(&app, &slug).await;
   // A plan that runs more browser jobs at once on a shared pool than this
   // queues, so the claim is limited by isolation alone.
-  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE id = $1")
-    .bind(org)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan(&app.state.db, org, "team").await;
   let locations = format!("/api/v1/orgs/{slug}/locations");
   let public = app
     .post(&locations, &cookie, json!({ "name": "EU West", "public": true }))

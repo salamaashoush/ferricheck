@@ -561,8 +561,12 @@ async fn prepare(
 /// Every check counted together, once the whole declaration is applied.
 async fn within_plan(state: &AppState, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid) -> ApiResult<()> {
   let plan = sqlx::query!(
-    r#"SELECT o.plan, count(c.id) AS "all!", count(c.id) FILTER (WHERE c.kind IN ('browser', 'performance')) AS "browser!"
-       FROM organizations o LEFT JOIN checks c ON c.org_id = o.id WHERE o.id = $1 GROUP BY o.plan"#,
+    r#"SELECT coalesce(b.plan, 'free') AS "plan!", count(c.id) AS "all!",
+              count(c.id) FILTER (WHERE c.kind IN ('browser', 'performance')) AS "browser!"
+       FROM organizations o
+       LEFT JOIN organization_billing b ON b.org_id = o.id
+       LEFT JOIN checks c ON c.org_id = o.id
+       WHERE o.id = $1 GROUP BY b.plan"#,
     org
   )
   .fetch_one(&mut **tx)
@@ -932,17 +936,17 @@ async fn apply_slos(
     return Ok((Changes::default(), Vec::new()));
   }
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE.
-  let rows = sqlx::query_as::<_, ExistingSloRow>(
+  let rows = sqlx::query_as!(
+    ExistingSloRow,
     "SELECT id, name, description, check_ids, sli_kind, latency_threshold_ms,
             target_pct, window_days, min_runs_for_alert, enabled
      FROM slos
      WHERE project_id = $1 AND org_id = $2
      ORDER BY created_at ASC, id ASC
      FOR UPDATE",
+    access.project_id,
+    access.org_id,
   )
-  .bind(access.project_id)
-  .bind(access.org_id)
   .fetch_all(&mut **tx)
   .await?;
 
@@ -998,8 +1002,7 @@ async fn upsert_slo(
       Ok(None)
     },
     Some(row) => {
-      // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE.
-      sqlx::query(
+      sqlx::query!(
         "UPDATE slos
          SET description = $4,
              check_ids = $5,
@@ -1011,18 +1014,18 @@ async fn upsert_slo(
              enabled = $11,
              updated_at = now()
          WHERE id = $1 AND project_id = $2 AND org_id = $3",
+        row.id,
+        access.project_id,
+        access.org_id,
+        &slo.description,
+        check_ids,
+        &slo.sli_kind,
+        slo.latency_threshold_ms,
+        slo.target_pct,
+        slo.window_days,
+        slo.min_runs_for_alert,
+        slo.enabled,
       )
-      .bind(row.id)
-      .bind(access.project_id)
-      .bind(access.org_id)
-      .bind(&slo.description)
-      .bind(check_ids)
-      .bind(&slo.sli_kind)
-      .bind(slo.latency_threshold_ms)
-      .bind(slo.target_pct)
-      .bind(slo.window_days)
-      .bind(slo.min_runs_for_alert)
-      .bind(slo.enabled)
       .execute(&mut **tx)
       .await?;
 
@@ -1038,27 +1041,26 @@ async fn upsert_slo(
       Ok(Some(row.id))
     },
     None => {
-      // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE.
-      let id = sqlx::query_scalar::<_, Uuid>(
+      let id = sqlx::query_scalar!(
         "INSERT INTO slos (
            org_id, project_id, name, description, check_ids, sli_kind, latency_threshold_ms,
            target_pct, window_days, burn_rate_rules, min_runs_for_alert, enabled
          )
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          RETURNING id",
+        access.org_id,
+        access.project_id,
+        &slo.name,
+        &slo.description,
+        check_ids,
+        &slo.sli_kind,
+        slo.latency_threshold_ms,
+        slo.target_pct,
+        slo.window_days,
+        default_rules,
+        slo.min_runs_for_alert,
+        slo.enabled,
       )
-      .bind(access.org_id)
-      .bind(access.project_id)
-      .bind(&slo.name)
-      .bind(&slo.description)
-      .bind(check_ids)
-      .bind(&slo.sli_kind)
-      .bind(slo.latency_threshold_ms)
-      .bind(slo.target_pct)
-      .bind(slo.window_days)
-      .bind(default_rules)
-      .bind(slo.min_runs_for_alert)
-      .bind(slo.enabled)
       .fetch_one(&mut **tx)
       .await?;
 
@@ -1291,16 +1293,16 @@ async fn export_slos(
   project_id: Uuid,
   check_keys_by_id: &BTreeMap<Uuid, String>,
 ) -> ApiResult<Vec<DeclaredSlo>> {
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE.
-  let rows = sqlx::query_as::<_, ExportSloRow>(
+  let rows = sqlx::query_as!(
+    ExportSloRow,
     "SELECT name, description, check_ids, sli_kind, latency_threshold_ms,
             target_pct, window_days, min_runs_for_alert, enabled
      FROM slos
      WHERE project_id = $1 AND org_id = $2
      ORDER BY created_at ASC, id ASC",
+    project_id,
+    org_id,
   )
-  .bind(project_id)
-  .bind(org_id)
   .fetch_all(&state.db)
   .await?;
 

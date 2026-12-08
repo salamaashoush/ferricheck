@@ -704,11 +704,7 @@ async fn retrying(pool: PgPool) -> Retrying {
   let place = place(pool).await;
   let app = &place.app;
   // The check runs from two locations, past Free's one.
-  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
-    .bind(&place.slug)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &place.slug, "team").await;
   let other = app
     .post(
       &format!("/api/v1/orgs/{}/locations", place.slug),
@@ -1307,7 +1303,9 @@ async fn videos_past_the_plans_limit_are_refused_and_say_why(pool: PgPool) {
   let offers = claim(app, &p.runner, &capabilities(&[], &[], 1, 0)).await;
   let token = token_for(&offers, job);
   app.post(&format!("/runner/v1/jobs/{job}/ack"), &token, json!({})).await;
-  let limit = ferricheck_server::plans::limits("free").max_video_bytes();
+  let limit = ferricheck_server::cloud::QuotaPolicy::cloud(90)
+    .limits("free")
+    .max_video_bytes();
   assert!(limit < ferricheck_server::api::runner::MAX_ARTIFACT);
 
   let artifacts = format!("/runner/v1/jobs/{job}/artifacts");

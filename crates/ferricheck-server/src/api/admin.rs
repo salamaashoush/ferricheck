@@ -5,11 +5,8 @@
 use std::time::Instant;
 
 use axum::extract::State;
-use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-use sqlx::Row;
+use serde::Serialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -18,16 +15,13 @@ use crate::api::types::Page;
 use crate::auth::{Actor, Auth};
 use crate::config::Signup;
 use crate::error::{ApiError, ApiResult};
-use crate::extract::{Json, Path};
-use crate::plans::Plan;
+use crate::extract::Json;
 use crate::state::AppState;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
     .routes(routes!(diagnostics))
     .routes(routes!(organizations))
-    .routes(routes!(set_plan))
-    .routes(routes!(retry_reports))
 }
 
 fn staff(auth: &Auth) -> ApiResult<Uuid> {
@@ -68,101 +62,22 @@ async fn organizations(
   staff(&auth)?;
   let rows = sqlx::query_as!(
     OrgRow,
-    r#"SELECT o.id, o.slug, o.name, o.plan, o.assigned_plan IS NOT NULL AS "assigned!", o.billing_status,
+    r#"SELECT o.id, o.slug, o.name,
+              coalesce(b.plan, 'free') AS "plan!",
+              b.assigned_plan IS NOT NULL AS "assigned!",
+              b.billing_status,
               o.created_at,
               (SELECT count(*) FROM memberships m WHERE m.org_id = o.id) AS "members!",
               (SELECT count(*) FROM checks c WHERE c.org_id = o.id) AS "checks!",
               (SELECT coalesce(sum(u.jobs), 0)::bigint FROM usage_hourly u
                 WHERE u.org_id = o.id AND u.kind = 'run' AND u.hour >= now() - interval '30 days') AS "runs_30d!"
-       FROM organizations o ORDER BY o.created_at DESC"#
+       FROM organizations o
+       LEFT JOIN organization_billing b ON b.org_id = o.id
+       ORDER BY o.created_at DESC"#
   )
   .fetch_all(&state.db)
   .await?;
   Ok(Json(Page::after(rows, &cursor, |item| item.id)))
-}
-
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub struct PlanInput {
-  /// The plan to assign, whatever a subscription says; `free` assigns
-  /// none, so the plan follows the organization's subscription again.
-  pub plan: Plan,
-}
-
-/// Set an organization's plan.
-#[utoipa::path(put, path = "/api/v1/admin/organizations/{id}/plan", tag = "organizations",
-  params(("id" = Uuid, Path)), request_body = PlanInput, responses((status = 204)))]
-async fn set_plan(
-  State(state): State<AppState>,
-  auth: Auth,
-  client: crate::auth::Client,
-  Path(id): Path<Uuid>,
-  Json(input): Json<PlanInput>,
-) -> ApiResult<StatusCode> {
-  let actor = staff(&auth)?;
-  let assigned = (input.plan != Plan::Free).then(|| input.plan.as_str());
-  let mut tx = state.db.begin().await?;
-  let changed = sqlx::query!(
-    "UPDATE organizations o SET assigned_plan = $2 FROM organizations old
-     WHERE o.id = $1 AND old.id = o.id RETURNING old.plan AS previous, o.plan",
-    id,
-    assigned,
-  )
-  .fetch_optional(&mut *tx)
-  .await?
-  .ok_or(ApiError::NotFound("organization"))?;
-  crate::api::audit::write(
-    &mut *tx,
-    crate::api::audit::Scope::Org(id),
-    crate::api::auth::person(actor, "session", &client),
-    "billing.changed",
-    &changed.plan,
-    json!({ "from": changed.previous, "assigned": assigned, "by": "staff" }),
-  )
-  .await?;
-  crate::events::publish(
-    &mut *tx,
-    id,
-    None,
-    crate::events::EventKind::BillingUpdated,
-    json!({ "plan": changed.plan }),
-  )
-  .await?;
-  tx.commit().await?;
-  crate::billing::meter::recompute(&state, id).await?;
-  Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub struct Requeued {
-  /// Reports set pending again.
-  pub reports: i64,
-}
-
-/// Send refused usage reports again.
-///
-/// Sets every usage report Stripe refused pending again, once what it
-/// named (a deleted customer, an inactive meter) is fixed, and every
-/// cancellation of a deleted organization's subscription it refused.
-#[utoipa::path(post, path = "/api/v1/admin/billing/reports/retry", tag = "organizations",
-  responses((status = 200, body = Requeued)))]
-async fn retry_reports(State(state): State<AppState>, auth: Auth) -> ApiResult<Json<Requeued>> {
-  staff(&auth)?;
-  let reports = sqlx::query!(
-    "UPDATE billing_usage_reports SET status = 'pending', next_attempt_at = now(), attempts = 0
-     WHERE status = 'rejected'"
-  )
-  .execute(&state.db)
-  .await?
-  .rows_affected();
-  sqlx::query!(
-    "UPDATE billing_cancellations SET status = 'pending', next_attempt_at = now(), attempts = 0
-     WHERE status = 'rejected'"
-  )
-  .execute(&state.db)
-  .await?;
-  Ok(Json(Requeued {
-    reports: i64::try_from(reports).unwrap_or(i64::MAX),
-  }))
 }
 
 #[expect(
@@ -257,31 +172,30 @@ async fn diagnostics(State(state): State<AppState>, auth: Auth) -> ApiResult<Jso
   staff(&auth)?;
 
   let ping_started = Instant::now();
-  // Static SQL with no user input.
-  sqlx::query("SELECT 1").execute(&state.db).await?;
+  sqlx::query!("SELECT 1 AS one").fetch_one(&state.db).await?;
   let db_latency_ms = (ping_started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
 
-  // Static SQL with no user input.
-  let (migrations_applied, latest_migration_version): (i64, Option<i64>) =
-    sqlx::query_as("SELECT count(*)::bigint, max(version)::bigint FROM _sqlx_migrations WHERE success = true")
-      .fetch_one(&state.db)
-      .await?;
+  let migrations = sqlx::query!(
+    r#"SELECT count(*)::bigint AS "applied!", max(version)::bigint AS latest
+       FROM _sqlx_migrations WHERE success = true"#
+  )
+  .fetch_one(&state.db)
+  .await?;
 
-  // Static SQL with no user input.
-  let counts = sqlx::query(
-    "SELECT
-       (SELECT count(*)::bigint FROM runners WHERE revoked_at IS NULL) AS runners_total,
-       (SELECT count(*)::bigint FROM runners
-         WHERE revoked_at IS NULL
-           AND goodbye_at IS NULL
-           AND last_seen_at > now() - interval '60 seconds') AS runners_online,
-       (SELECT count(*)::bigint FROM jobs WHERE status = 'queued') AS queued_jobs,
-       (SELECT count(*)::bigint FROM jobs WHERE status IN ('offered', 'leased')) AS running_jobs,
-       (SELECT count(*)::bigint FROM organizations) AS orgs_count,
-       (SELECT count(*)::bigint FROM projects WHERE deleted_at IS NULL) AS projects_count,
-       (SELECT count(*)::bigint FROM checks) AS checks_count,
-       (SELECT count(*)::bigint FROM slos) AS slos_count,
-       (SELECT count(*)::bigint FROM incidents WHERE status <> 'resolved') AS open_incidents_count",
+  let counts = sqlx::query!(
+    r#"SELECT
+         (SELECT count(*)::bigint FROM runners WHERE revoked_at IS NULL) AS "runners_total!",
+         (SELECT count(*)::bigint FROM runners
+           WHERE revoked_at IS NULL
+             AND goodbye_at IS NULL
+             AND last_seen_at > now() - interval '60 seconds') AS "runners_online!",
+         (SELECT count(*)::bigint FROM jobs WHERE status = 'queued') AS "queued_jobs!",
+         (SELECT count(*)::bigint FROM jobs WHERE status IN ('offered', 'leased')) AS "running_jobs!",
+         (SELECT count(*)::bigint FROM organizations) AS "orgs_count!",
+         (SELECT count(*)::bigint FROM projects WHERE deleted_at IS NULL) AS "projects_count!",
+         (SELECT count(*)::bigint FROM checks) AS "checks_count!",
+         (SELECT count(*)::bigint FROM slos) AS "slos_count!",
+         (SELECT count(*)::bigint FROM incidents WHERE status <> 'resolved') AS "open_incidents_count!""#
   )
   .fetch_one(&state.db)
   .await?;
@@ -303,23 +217,23 @@ async fn diagnostics(State(state): State<AppState>, auth: Auth) -> ApiResult<Jso
     version: env!("CARGO_PKG_VERSION").to_owned(),
     build_sha,
     db_latency_ms,
-    migrations_applied,
-    latest_migration_version,
+    migrations_applied: migrations.applied,
+    latest_migration_version: migrations.latest,
     storage_kind: storage_kind_of(&state.config.storage),
     email_enabled: state.mailer.configured(),
     ai_configured: state.ai.has_server_key(),
     signup_mode,
     allow_private_egress: policy.allow_private,
     egress_has_custom_policy: egress_has_custom_policy(policy),
-    runners_total: counts.try_get("runners_total")?,
-    runners_online: counts.try_get("runners_online")?,
-    queued_jobs: counts.try_get("queued_jobs")?,
-    running_jobs: counts.try_get("running_jobs")?,
-    orgs_count: counts.try_get("orgs_count")?,
-    projects_count: counts.try_get("projects_count")?,
-    checks_count: counts.try_get("checks_count")?,
-    slos_count: counts.try_get("slos_count")?,
-    open_incidents_count: counts.try_get("open_incidents_count")?,
+    runners_total: counts.runners_total,
+    runners_online: counts.runners_online,
+    queued_jobs: counts.queued_jobs,
+    running_jobs: counts.running_jobs,
+    orgs_count: counts.orgs_count,
+    projects_count: counts.projects_count,
+    checks_count: counts.checks_count,
+    slos_count: counts.slos_count,
+    open_incidents_count: counts.open_incidents_count,
   }))
 }
 

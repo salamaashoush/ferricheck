@@ -687,16 +687,15 @@ async fn resolve_check_ids_on(
   match SloCheckScope::from_configured(project_id, configured) {
     SloCheckScope::Explicit(ids) => Ok(ids.to_vec()),
     SloCheckScope::AllProjectChecks(pid) => {
-      // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-      sqlx::query_scalar(
+      sqlx::query_scalar!(
         "SELECT c.id
          FROM checks c
          JOIN projects p ON p.id = c.project_id
          WHERE c.project_id = $1
            AND p.deleted_at IS NULL
          ORDER BY c.id",
+        pid,
       )
-      .bind(pid)
       .fetch_all(conn)
       .await
     },
@@ -950,11 +949,13 @@ struct EnabledSloClaim {
   enabled: bool,
   created_at: DateTime<Utc>,
   updated_at: DateTime<Utc>,
+  evaluated_at: DateTime<Utc>,
 }
 
 impl EnabledSloClaim {
-  fn into_parts(self) -> (SloRow, String) {
+  fn into_parts(self) -> (SloRow, String, DateTime<Utc>) {
     let slug = self.project_slug;
+    let evaluated_at = self.evaluated_at;
     let row = SloRow {
       id: self.id,
       org_id: self.org_id,
@@ -972,7 +973,7 @@ impl EnabledSloClaim {
       created_at: self.created_at,
       updated_at: self.updated_at,
     };
-    (row, slug)
+    (row, slug, evaluated_at)
   }
 }
 
@@ -1143,16 +1144,16 @@ async fn load_policy_targets_and_schedules(
   if policy_ids.is_empty() {
     return Ok((Vec::new(), BTreeMap::new()));
   }
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let policy_targets: Vec<PolicyTarget> = sqlx::query_as(
+  let policy_targets: Vec<PolicyTarget> = sqlx::query_as!(
+    PolicyTarget,
     "SELECT t.policy_id, t.position, t.channel_id, t.schedule_id, t.user_id
      FROM escalation_targets t
      WHERE t.org_id = $1
        AND t.policy_id = ANY($2)
      ORDER BY t.policy_id, t.position, t.ordinal",
+    org_id,
+    policy_ids,
   )
-  .bind(org_id)
-  .bind(policy_ids)
   .fetch_all(&mut **tx)
   .await?;
 
@@ -1180,17 +1181,16 @@ async fn load_active_channels_and_members(
   let active_channels: BTreeSet<Uuid> = if candidate_channels.is_empty() {
     BTreeSet::new()
   } else {
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    let rows: Vec<Uuid> = sqlx::query_scalar(
+    let rows: Vec<Uuid> = sqlx::query_scalar!(
       "SELECT ch.id
        FROM alert_channels ch
        WHERE ch.org_id = $1
          AND ch.id = ANY($2)
          AND ch.enabled
          AND ch.deleted_at IS NULL",
+      org_id,
+      candidate_channels,
     )
-    .bind(org_id)
-    .bind(candidate_channels)
     .fetch_all(&mut **tx)
     .await?;
     rows.into_iter().collect()
@@ -1199,15 +1199,14 @@ async fn load_active_channels_and_members(
   let active_members: BTreeSet<Uuid> = if candidate_users.is_empty() {
     BTreeSet::new()
   } else {
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    let rows: Vec<Uuid> = sqlx::query_scalar(
+    let rows: Vec<Uuid> = sqlx::query_scalar!(
       "SELECT m.user_id
        FROM memberships m
        WHERE m.org_id = $1
          AND m.user_id = ANY($2)",
+      org_id,
+      candidate_users,
     )
-    .bind(org_id)
-    .bind(candidate_users)
     .fetch_all(&mut **tx)
     .await?;
     rows.into_iter().collect()
@@ -1228,8 +1227,8 @@ async fn load_slo_recipients(
   // Match explicit routes by scope/severity WITHOUT filtering `r.events` in SQL
   // so a route subscribed only to `opened` does not fall back to admin emails
   // when `resolved` fires.
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let explicit_routes: Vec<MatchedAlertRoute> = sqlx::query_as(
+  let explicit_routes: Vec<MatchedAlertRoute> = sqlx::query_as!(
+    MatchedAlertRoute,
     "SELECT r.channel_id, r.policy_id, r.fallback, r.events
      FROM alert_routes r
      WHERE r.org_id = $1
@@ -1243,25 +1242,25 @@ async fn load_slo_recipients(
        )
        AND $4 = ANY(r.severities)
      ORDER BY r.created_at, r.id",
+    slo.org_id,
+    slo.project_id,
+    &effective_check_ids,
+    route_severity,
   )
-  .bind(slo.org_id)
-  .bind(slo.project_id)
-  .bind(&effective_check_ids)
-  .bind(route_severity)
   .fetch_all(&mut **tx)
   .await?;
 
   // Only load fallback routes when NO explicit route matched the SLO scope/severity.
   let fallback_routes: Vec<MatchedAlertRoute> = if explicit_routes.is_empty() {
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    sqlx::query_as(
+    sqlx::query_as!(
+      MatchedAlertRoute,
       "SELECT r.channel_id, r.policy_id, r.fallback, r.events
        FROM alert_routes r
        WHERE r.org_id = $1
          AND r.fallback
        ORDER BY r.id",
+      slo.org_id,
     )
-    .bind(slo.org_id)
     .fetch_all(&mut **tx)
     .await?
   } else {
@@ -1302,17 +1301,16 @@ async fn load_slo_recipients(
   let (active_channels, active_members) =
     load_active_channels_and_members(tx, slo.org_id, &candidate_channels, &candidate_users).await?;
 
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let subscribed: Vec<Uuid> = sqlx::query_scalar(
+  let subscribed: Vec<Uuid> = sqlx::query_scalar!(
     "SELECT ch.id
      FROM alert_channels ch
      WHERE ch.org_id = $1
        AND ch.enabled
        AND ch.deleted_at IS NULL
        AND $2 = ANY(ch.events)",
+    slo.org_id,
+    slo_event,
   )
-  .bind(slo.org_id)
-  .bind(slo_event)
   .fetch_all(&mut **tx)
   .await?;
 
@@ -1328,6 +1326,7 @@ async fn load_slo_recipients(
   ))
 }
 
+#[cfg(test)]
 const WITHDRAW_PENDING_SLO_FIRING_SQL: &str = "UPDATE notifications
    SET status = 'not_sent',
        response_excerpt = 'resolved before it went out'
@@ -1350,12 +1349,21 @@ async fn withdraw_pending_slo_firing(
   org_id: Uuid,
   slo_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let result = sqlx::query(WITHDRAW_PENDING_SLO_FIRING_SQL)
-    .bind(org_id)
-    .bind(slo_id.to_string())
-    .execute(&mut **tx)
-    .await?;
+  let result = sqlx::query!(
+    "UPDATE notifications
+     SET status = 'not_sent',
+         response_excerpt = 'resolved before it went out'
+     WHERE org_id = $1
+       AND event = 'slo.burn_rate.firing'
+       AND status = 'pending'
+       AND attempts = 0
+       AND next_attempt_at > now()
+       AND payload->'data'->>'sloId' = $2",
+    org_id,
+    slo_id.to_string(),
+  )
+  .execute(&mut **tx)
+  .await?;
   Ok(result.rows_affected())
 }
 
@@ -1384,27 +1392,27 @@ async fn enqueue_slo_notifications(
   let mut enqueued = 0_usize;
 
   if resolved.notify_admins {
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    sqlx::query("INSERT INTO notifications (org_id, event, payload) VALUES ($1, $2, $3)")
-      .bind(slo.org_id)
-      .bind(payload.event.as_str())
-      .bind(&body)
-      .execute(&mut **tx)
-      .await?;
+    sqlx::query!(
+      "INSERT INTO notifications (org_id, event, payload) VALUES ($1, $2, $3)",
+      slo.org_id,
+      payload.event.as_str(),
+      &body,
+    )
+    .execute(&mut **tx)
+    .await?;
     enqueued += 1;
   }
 
   if !resolved.channels.is_empty() {
-    // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-    let result = sqlx::query(
+    let result = sqlx::query!(
       "INSERT INTO notifications (org_id, channel_id, event, payload)
        SELECT $1, channel_id, $2, $3
        FROM unnest($4::uuid[]) AS channel_id",
+      slo.org_id,
+      payload.event.as_str(),
+      &body,
+      &resolved.channels,
     )
-    .bind(slo.org_id)
-    .bind(payload.event.as_str())
-    .bind(&body)
-    .bind(&resolved.channels)
     .execute(&mut **tx)
     .await?;
     enqueued += usize::try_from(result.rows_affected()).unwrap_or(resolved.channels.len());
@@ -1418,8 +1426,7 @@ async fn enqueue_slo_notifications(
         } else {
           "urgent"
         };
-        // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-        sqlx::query(
+        sqlx::query!(
           "INSERT INTO notifications (org_id, user_id, method, event, payload, next_attempt_at)
            SELECT $1, person, r.method, $2, $3, now() + make_interval(mins => r.after_minutes)
            FROM unnest($4::uuid[]) AS person
@@ -1439,26 +1446,25 @@ async fn enqueue_slo_notifications(
              ) rules
              GROUP BY method
            ) r",
+          slo.org_id,
+          payload.event.as_str(),
+          &body,
+          &resolved.users,
+          urgency,
         )
-        .bind(slo.org_id)
-        .bind(payload.event.as_str())
-        .bind(&body)
-        .bind(&resolved.users)
-        .bind(urgency)
         .execute(&mut **tx)
         .await?
       },
       SloAlertEvent::BurnRateResolved => {
-        // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-        sqlx::query(
+        sqlx::query!(
           "INSERT INTO notifications (org_id, user_id, method, event, payload)
            SELECT $1, person, 'email', $2, $3
            FROM unnest($4::uuid[]) AS person",
+          slo.org_id,
+          payload.event.as_str(),
+          &body,
+          &resolved.users,
         )
-        .bind(slo.org_id)
-        .bind(payload.event.as_str())
-        .bind(&body)
-        .bind(&resolved.users)
         .execute(&mut **tx)
         .await?
       },
@@ -1469,41 +1475,21 @@ async fn enqueue_slo_notifications(
   Ok(enqueued)
 }
 
-async fn evaluate_one_slo(
-  pool: &PgPool,
-  slo_id: Uuid,
-  now: DateTime<Utc>,
-) -> Result<Option<SloAlertPayload>, sqlx::Error> {
-  // Static SQL with no user input; pre-read SLO metadata before starting the
-  // FOR UPDATE transaction so heavy `runs`/`check_stats_hourly` history scans
-  // hold no row lock and never acquire a second connection while a tx is open.
-  let pre_row: Option<SloRow> = sqlx::query_as(
-    "SELECT s.id, s.org_id, s.project_id, s.name, s.description, s.check_ids, s.sli_kind,
-            s.latency_threshold_ms, s.target_pct, s.window_days, s.burn_rate_rules,
-            s.min_runs_for_alert, s.enabled, s.created_at, s.updated_at
-     FROM slos s
-     JOIN projects p ON p.id = s.project_id
-     WHERE s.id = $1 AND s.enabled AND p.deleted_at IS NULL",
-  )
-  .bind(slo_id)
-  .fetch_optional(pool)
-  .await?;
-  let Some(pre_row) = pre_row else {
-    return Ok(None);
-  };
-  let pre_def = pre_row.to_definition();
-  let mut history = load_slo_history(pool, pre_row.project_id, &pre_row.check_ids, &pre_def, now).await?;
-
+async fn evaluate_one_slo(pool: &PgPool, slo_id: Uuid) -> Result<Option<SloAlertPayload>, sqlx::Error> {
   let mut tx = pool.begin().await?;
   let claimed = sqlx::query_as!(
     EnabledSloClaim,
     r#"SELECT s.id, s.org_id, s.project_id, p.slug AS project_slug, s.name, s.description, s.check_ids,
-                s.sli_kind, s.latency_threshold_ms, s.target_pct, s.window_days, s.burn_rate_rules,
-                s.min_runs_for_alert, s.enabled, s.created_at, s.updated_at
-         FROM slos s
-         JOIN projects p ON p.id = s.project_id
-         WHERE s.id = $1 AND s.enabled AND p.deleted_at IS NULL
-         FOR UPDATE OF s SKIP LOCKED"#,
+              s.sli_kind, s.latency_threshold_ms, s.target_pct, s.window_days, s.burn_rate_rules,
+              s.min_runs_for_alert, s.enabled, s.created_at, s.updated_at,
+              now() AS "evaluated_at!"
+       FROM slos s
+       JOIN projects p ON p.id = s.project_id
+       WHERE s.id = $1
+         AND s.enabled
+         AND p.deleted_at IS NULL
+         AND coalesce(s.last_evaluated_at, '-infinity'::timestamptz) <= now() - interval '55 seconds'
+       FOR UPDATE OF s SKIP LOCKED"#,
     slo_id,
   )
   .fetch_optional(&mut *tx)
@@ -1513,15 +1499,9 @@ async fn evaluate_one_slo(
     tx.rollback().await?;
     return Ok(None);
   };
-  let (row, project_slug) = claimed.into_parts();
+  let (row, project_slug, now) = claimed.into_parts();
   let def = row.to_definition();
-  if row.check_ids != pre_row.check_ids
-    || def.window_days != pre_def.window_days
-    || def.sli_kind != pre_def.sli_kind
-    || def.burn_rate_rules != pre_def.burn_rate_rules
-  {
-    history = load_slo_history_on(&mut tx, row.project_id, &row.check_ids, &def, now).await?;
-  }
+  let history = load_slo_history_on(&mut tx, row.project_id, &row.check_ids, &def, now).await?;
   let states = load_slo_alert_states(&mut *tx, row.id).await?;
   let previous_firing = previous_firing_severity(&def.burn_rate_rules, &states);
   let evaluation = evaluate_slo(&def, &history, now, previous_firing);
@@ -1544,29 +1524,36 @@ async fn evaluate_one_slo(
     )
     .await?;
   }
+  sqlx::query!("UPDATE slos SET last_evaluated_at = $2 WHERE id = $1", row.id, now)
+    .execute(&mut *tx)
+    .await?;
   tx.commit().await?;
   Ok(payload)
 }
 
-/// Periodic evaluator hook: evaluates every enabled SLO across active projects,
-/// claiming each row with `FOR UPDATE SKIP LOCKED` so concurrent replicas never
-/// emit duplicate alert transitions, persists updated `slo_alert_states`,
-/// enqueues notifications for firing or resolved transitions, emits
+/// Periodic evaluator hook: claims every due enabled SLO across active
+/// projects (`last_evaluated_at <= now() - 55s`) with `FOR UPDATE OF s SKIP
+/// LOCKED` using Postgres `now()`, loads history under the row lock so
+/// concurrent replicas never split-brain or emit duplicate alert transitions,
+/// persists updated `slo_alert_states` and `last_evaluated_at`, enqueues
+/// notifications for firing or resolved transitions, emits
 /// [`EventKind::AlertingUpdated`], and returns the transition payloads.
-pub async fn evaluate_all_slos(pool: &PgPool, now: DateTime<Utc>) -> Result<Vec<SloAlertPayload>, sqlx::Error> {
+pub async fn evaluate_all_slos(pool: &PgPool) -> Result<Vec<SloAlertPayload>, sqlx::Error> {
   let ids = sqlx::query_scalar!(
     "SELECT s.id
      FROM slos s
      JOIN projects p ON p.id = s.project_id
-     WHERE s.enabled AND p.deleted_at IS NULL
-     ORDER BY s.id"
+     WHERE s.enabled
+       AND p.deleted_at IS NULL
+       AND coalesce(s.last_evaluated_at, '-infinity'::timestamptz) <= now() - interval '55 seconds'
+     ORDER BY coalesce(s.last_evaluated_at, '-infinity'::timestamptz), s.id"
   )
   .fetch_all(pool)
   .await?;
 
   let mut payloads = Vec::new();
   for slo_id in ids {
-    match evaluate_one_slo(pool, slo_id, now).await {
+    match evaluate_one_slo(pool, slo_id).await {
       Ok(Some(payload)) => payloads.push(payload),
       Ok(None) => {},
       Err(error) => {

@@ -3,11 +3,8 @@
 //! re-sealed under the new one; after an organization's data key is rotated, its values move
 //! to the new key and the retired key goes once nothing uses it.
 
-use anyhow::Context;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
-use sqlx::{PgPool, Postgres, Row, Transaction};
+use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 use crate::crypto::{Crypto, OrgKeys, Purpose};
@@ -133,14 +130,6 @@ const SEALED: &[Sealed] = &[
     purpose: Purpose::SamlSpKey,
   },
   Sealed {
-    table: "organizations",
-    key: &[("id", "uuid")],
-    from: "organizations t",
-    org: "t.id",
-    column: "anthropic_key",
-    purpose: Purpose::AnthropicKey,
-  },
-  Sealed {
     table: "audit_destinations",
     key: &[("id", "uuid")],
     from: "audit_destinations t",
@@ -155,6 +144,22 @@ const SEALED: &[Sealed] = &[
     org: "t.org_id",
     column: "credentials_encrypted",
     purpose: Purpose::AiProvider,
+  },
+  Sealed {
+    table: "project_signing_keys",
+    key: &[("id", "uuid")],
+    from: "project_signing_keys t",
+    org: "t.org_id",
+    column: "private_key_encrypted",
+    purpose: Purpose::ProjectSigningKey,
+  },
+  Sealed {
+    table: "change_event_sources",
+    key: &[("id", "uuid")],
+    from: "change_event_sources t",
+    org: "t.org_id",
+    column: "secret_ciphertext",
+    purpose: Purpose::ChangeEventSourceSecret,
   },
 ];
 
@@ -328,83 +333,6 @@ async fn move_off_retired(db: &PgPool, keys: &OrgKeys, sealed: &Sealed) -> anyho
     }
     statement.execute(db).await?;
   }
-  Ok(())
-}
-
-/// Re-seals every value sealed before data keys existed (`nonce ||
-/// ciphertext` under the operator key): an organization's under its data
-/// key, a person's TOTP secret and a waiting test's values as their
-/// purposes say. The data migration `data_keys` runs it once.
-pub(crate) async fn reseal_unversioned(
-  tx: &mut Transaction<'static, Postgres>,
-  crypto: &Crypto,
-  keys: &OrgKeys,
-) -> anyhow::Result<()> {
-  for sealed in SEALED {
-    // Constant table and column names, as in `move_off_retired`.
-    let select = format!(
-      "SELECT t.ctid::text AS at, {org} AS org, t.{column} AS sealed FROM {from} WHERE t.{column} IS NOT NULL",
-      org = sealed.org,
-      column = sealed.column,
-      from = sealed.from,
-    );
-    let update = format!(
-      "UPDATE {table} SET {column} = $2 WHERE ctid = $1::tid",
-      table = sealed.table,
-      column = sealed.column
-    );
-    for row in sqlx::query(sqlx::AssertSqlSafe(select.as_str()))
-      .fetch_all(&mut **tx)
-      .await?
-    {
-      let at: String = row.try_get("at")?;
-      let org: Uuid = row.try_get("org")?;
-      let value: Vec<u8> = row.try_get("sealed")?;
-      let plaintext = crypto
-        .open_unversioned(&value)
-        .with_context(|| format!("{}.{}", sealed.table, sealed.column))?;
-      let resealed = keys.seal(org, sealed.purpose, &plaintext).await?;
-      sqlx::query(sqlx::AssertSqlSafe(update.as_str()))
-        .bind(at)
-        .bind(resealed)
-        .execute(&mut **tx)
-        .await?;
-    }
-  }
-  for row in sqlx::query!(r#"SELECT id, totp_secret AS "sealed!" FROM users WHERE totp_secret IS NOT NULL"#)
-    .fetch_all(&mut **tx)
-    .await?
-  {
-    let secret = crypto.open_unversioned(&row.sealed)?;
-    sqlx::query!(
-      "UPDATE users SET totp_secret = $2 WHERE id = $1",
-      row.id,
-      crypto.seal(Purpose::Totp, &secret)?
-    )
-    .execute(&mut **tx)
-    .await?;
-  }
-  for row in sqlx::query!(
-    r#"SELECT id, org_id, payload->>'env' AS "env!" FROM jobs WHERE payload ? 'env' AND status IN ('queued', 'leased')"#
-  )
-  .fetch_all(&mut **tx)
-  .await?
-  {
-    let plaintext = crypto.open_unversioned(&STANDARD.decode(&row.env)?)?;
-    let resealed = STANDARD.encode(keys.seal(row.org_id, Purpose::TrialEnv, &plaintext).await?);
-    sqlx::query!(
-      "UPDATE jobs SET payload = jsonb_set(payload, '{env}', to_jsonb($2::text)) WHERE id = $1",
-      row.id,
-      resealed
-    )
-    .execute(&mut **tx)
-    .await?;
-  }
-  sqlx::query!(
-    "UPDATE jobs SET payload = payload - 'env' WHERE payload ? 'env' AND status NOT IN ('queued', 'leased')"
-  )
-  .execute(&mut **tx)
-  .await?;
   Ok(())
 }
 

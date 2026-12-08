@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT stripe_subscription_id FROM organization_billing WHERE org_id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "stripe_subscription_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organization_billing",
+            "name": "stripe_subscription_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "62fe844502d150a7df891be9f6f1e64e1d2d4d15bf02938d36658b0ba295a36b"
+}

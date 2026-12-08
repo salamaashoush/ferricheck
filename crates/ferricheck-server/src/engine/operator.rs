@@ -99,24 +99,23 @@ async fn bootstrap_admin(pool: &PgPool, config: &ServerConfig) -> anyhow::Result
     .take(100)
     .collect::<String>();
   let mut tx = pool.begin().await?;
-  // Static SQL with no user input
-  sqlx::query("SELECT pg_advisory_xact_lock(hashtext('ferricheck.admin_bootstrap'))")
+  sqlx::query!("SELECT pg_advisory_xact_lock(hashtext('ferricheck.admin_bootstrap'))")
     .execute(&mut *tx)
     .await?;
-  // Static SQL with no user input
-  let exists = sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)")
-    .bind(&email)
-    .fetch_one(&mut *tx)
-    .await?;
+  let exists = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM users WHERE email = $1) AS "exists!""#,
+    &email
+  )
+  .fetch_one(&mut *tx)
+  .await?;
   if !exists {
-    // Static SQL with no user input
-    sqlx::query(
+    sqlx::query!(
       "INSERT INTO users (email, name, password_hash, email_verified_at, is_staff)
        VALUES ($1, $2, $3, now(), true)",
+      &email,
+      &name,
+      &hash,
     )
-    .bind(&email)
-    .bind(&name)
-    .bind(&hash)
     .execute(&mut *tx)
     .await?;
     tracing::info!(email = %email, "bootstrapped initial admin user");
@@ -127,10 +126,16 @@ async fn bootstrap_admin(pool: &PgPool, config: &ServerConfig) -> anyhow::Result
 
 async fn make(tx: &mut Transaction<'_, Postgres>, slug: &str) -> anyhow::Result<Uuid> {
   let org = sqlx::query_scalar!(
-    "INSERT INTO organizations (slug, name, assigned_plan) VALUES ($1, 'Operations', 'enterprise') RETURNING id",
+    "INSERT INTO organizations (slug, name) VALUES ($1, 'Operations') RETURNING id",
     slug
   )
   .fetch_one(&mut **tx)
+  .await?;
+  sqlx::query!(
+    "INSERT INTO organization_billing (org_id, assigned_plan) VALUES ($1, 'enterprise')",
+    org,
+  )
+  .execute(&mut **tx)
   .await?;
   create_in(
     tx,
@@ -301,9 +306,7 @@ pub async fn grant_with(
   let user = account(&mut tx, email).await?;
   if !user.verified {
     if verify {
-      // Static SQL with no user input
-      sqlx::query("UPDATE users SET email_verified_at = now() WHERE id = $1")
-        .bind(user.id)
+      sqlx::query!("UPDATE users SET email_verified_at = now() WHERE id = $1", user.id)
         .execute(&mut *tx)
         .await?;
     } else {
@@ -486,17 +489,15 @@ pub async fn list(pool: &PgPool, slug: &str) -> anyhow::Result<Vec<Operator>> {
 /// When the database fails.
 pub async fn list_with(pool: &PgPool, slug: Option<&str>) -> anyhow::Result<Vec<Operator>> {
   let Some(slug) = slug else {
-    // Static SQL with no user input
-    let rows: Vec<(String, bool)> =
-      sqlx::query_as("SELECT email::text, is_staff FROM users WHERE is_staff ORDER BY email")
-        .fetch_all(pool)
-        .await?;
+    let rows = sqlx::query!(r#"SELECT email::text AS "email!", is_staff FROM users WHERE is_staff ORDER BY email"#)
+      .fetch_all(pool)
+      .await?;
     return Ok(
       rows
         .into_iter()
-        .map(|(email, staff)| Operator {
-          email,
-          staff,
+        .map(|row| Operator {
+          email: row.email,
+          staff: row.is_staff,
           role: None,
         })
         .collect(),
@@ -521,14 +522,15 @@ async fn one_opt(pool: &PgPool, slug: Option<&str>, email: &str) -> anyhow::Resu
   if let Some(slug) = slug {
     return one(pool, slug, email).await;
   }
-  // Static SQL with no user input
-  let (email, staff): (String, bool) = sqlx::query_as("SELECT email::text, is_staff FROM users WHERE email = $1")
-    .bind(email)
-    .fetch_one(pool)
-    .await?;
-  Ok(Operator {
+  let row = sqlx::query!(
+    r#"SELECT email::text AS "email!", is_staff FROM users WHERE email = $1"#,
     email,
-    staff,
+  )
+  .fetch_one(pool)
+  .await?;
+  Ok(Operator {
+    email: row.email,
+    staff: row.is_staff,
     role: None,
   })
 }

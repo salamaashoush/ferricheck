@@ -5,8 +5,6 @@
 
 mod common;
 
-use aes_gcm::aead::Aead;
-use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use axum::http::{Method, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -236,43 +234,22 @@ async fn a_new_operator_key_rewraps_data_keys_and_a_replica_without_it_is_not_re
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn values_sealed_before_data_keys_are_resealed_once(pool: PgPool) {
+async fn data_migrations_runner_is_clean_and_idempotent(pool: PgPool) {
   let app = TestApp::new(pool.clone());
-  let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-  let at = app.location(&cookie, &org).await;
-  let id = secret(&app, &cookie, &org, "API_TOKEN", "placeholder").await;
-  // The format before data keys: nonce || ciphertext under the operator key.
-  let cipher = Aes256Gcm::new_from_slice(&STANDARD.decode(KEY).unwrap()).unwrap();
-  let nonce = [4_u8; 12];
-  let mut legacy = nonce.to_vec();
-  legacy.extend(cipher.encrypt(&Nonce::from(nonce), b"legacy-token".as_ref()).unwrap());
-  sqlx::query("UPDATE variables SET ciphertext = $2 WHERE id = $1::uuid")
-    .bind(&id)
-    .bind(&legacy)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
-  sqlx::query("DELETE FROM variable_versions")
-    .execute(&app.state.db)
-    .await
-    .unwrap();
-
   ferricheck_server::data_migrations::run(&pool, &app.state.crypto)
     .await
     .unwrap();
-  let sealed = ciphertext(&app, &id).await;
-  assert_eq!(sealed[0], 1);
-  assert_eq!(delivered(&app, &cookie, &org, "API_TOKEN", &at).await, "legacy-token");
+  ferricheck_server::data_migrations::run(&pool, &app.state.crypto)
+    .await
+    .unwrap();
   let steps: Vec<Value> = sqlx::query_scalar("SELECT to_jsonb(name) FROM data_migrations ORDER BY name")
     .fetch_all(&app.state.db)
     .await
     .unwrap();
-  assert_eq!(steps, [json!("data_keys"), json!("reads")]);
-  // Run again, nothing is read as the old format a second time.
-  ferricheck_server::data_migrations::run(&pool, &app.state.crypto)
-    .await
-    .unwrap();
-  assert_eq!(ciphertext(&app, &id).await, sealed);
+  assert!(
+    steps.is_empty(),
+    "v0.1.0 starts with no pre-launch data migrations: {steps:?}"
+  );
 }
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
@@ -327,12 +304,15 @@ async fn push_keeps_working_across_an_operator_key_rotation(pool: PgPool) {
 }
 
 /// An organization's own Anthropic key is write-only: only its last four
-/// characters come back. Its model calls go out with it and count against
-/// nothing, past the plan's credit too, and a rotation moves it to the new
-/// data key like every value.
+/// Regression test for B1: rotating an organization's data key re-seals BOTH
+/// `project_signing_keys.private_key_encrypted` and
+/// `change_event_sources.secret_ciphertext` under their dedicated purposes,
+/// purges the retired key once `org_key_uses(old) == 0`, and leaves both
+/// secrets decryptable afterward.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
-async fn an_organizations_anthropic_key_is_write_only_unmetered_and_rotates(pool: PgPool) {
-  use ferricheck_server::ai::{Caller, Feature, Recorded};
+async fn rotating_org_data_key_reseals_signing_keys_and_change_event_sources(pool: PgPool) {
+  use ferricheck_server::crypto::Purpose;
+
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   let org_id: Uuid = sqlx::query_scalar("SELECT id FROM organizations WHERE slug = $1")
@@ -340,102 +320,125 @@ async fn an_organizations_anthropic_key_is_write_only_unmetered_and_rotates(pool
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-  let path = format!("/api/v1/orgs/{org}/anthropic-key");
-  let refused = app
-    .request(Method::PUT, &path, Some(&cookie), Some(json!({ "key": "not-a-key" })))
-    .await;
-  assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", refused.body);
-  let key = "sk-ant-api03-Salama-000000000000000000000000abcd";
-  let stored = app
-    .request(Method::PUT, &path, Some(&cookie), Some(json!({ "key": key })))
-    .await;
-  assert_eq!(stored.status, StatusCode::OK, "{}", stored.body);
-  assert_eq!(
-    (&stored.body["set"], &stored.body["hint"]),
-    (&json!(true), &json!("abcd"))
-  );
-  let read = app.get(&path, &cookie).await;
-  assert!(!read.body.to_string().contains("Salama-000"), "{}", read.body);
-  let sealed: Vec<u8> = sqlx::query_scalar("SELECT anthropic_key FROM organizations WHERE id = $1")
-    .bind(org_id)
-    .fetch_one(&app.state.db)
-    .await
-    .unwrap();
-  assert!(
-    !String::from_utf8_lossy(&sealed).contains("Salama"),
-    "sealed, not kept as it came"
-  );
 
-  // Free's credit is a dollar; four dollars on the organization's own key
-  // count against none of it.
-  let project: Uuid = sqlx::query_scalar("SELECT id FROM projects WHERE org_id = $1")
-    .bind(org_id)
-    .fetch_one(&app.state.db)
-    .await
-    .unwrap();
-  for _ in 0..2 {
-    let own = ferricheck_server::billing::agent::credit(&app.state, org_id)
+  let signing_key = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/bot-auth/keys/rotate"),
+      &cookie,
+      json!({}),
+    )
+    .await;
+  assert_eq!(signing_key.status, StatusCode::CREATED, "{}", signing_key.body);
+  let signing_key_id: String = signing_key.body["keyId"].as_str().unwrap().to_owned();
+
+  let change_source = app
+    .post(
+      &format!("/api/v1/orgs/{org}/projects/web/change-events/sources"),
+      &cookie,
+      json!({ "name": "GitHub Deploys", "provider": "github" }),
+    )
+    .await;
+  assert_eq!(change_source.status, StatusCode::CREATED, "{}", change_source.body);
+  let source_id: Uuid = change_source.body["id"].as_str().unwrap().parse().unwrap();
+  let expected_secret = change_source.body["signingSecret"].as_str().unwrap().to_owned();
+
+  let signing_before: Vec<u8> =
+    sqlx::query_scalar("SELECT private_key_encrypted FROM project_signing_keys WHERE key_id = $1")
+      .bind(&signing_key_id)
+      .fetch_one(&app.state.db)
       .await
       .unwrap();
-    assert!(own.own && own.billed.is_none());
-    let call = Recorded {
-      model: "claude-sonnet-5-5",
-      tokens: ferricheck_server::ai::messages::Tokens {
-        input: 1_000_000,
-        ..Default::default()
-      },
-      stop: Some("end_turn"),
-      request_id: None,
-      took: std::time::Duration::from_secs(1),
-      own: own.own,
-      billed: own.billed,
-    };
-    let caller = Caller {
-      org: org_id,
-      project,
-      feature: Feature::Agent,
-      subject: Uuid::now_v7(),
-    };
-    assert_eq!(app.state.ai.record(&caller, &call).await, 2_000_000);
-  }
-  let usage = app.get(&format!("/api/v1/orgs/{org}/usage/metered"), &cookie).await;
-  assert_eq!(
-    (&usage.body["ai"]["ownKey"], &usage.body["ai"]["agentMicros"]),
-    (&json!(true), &json!(0)),
-    "{}",
-    usage.body["ai"]
-  );
+  let source_before: Vec<u8> = sqlx::query_scalar("SELECT secret_ciphertext FROM change_event_sources WHERE id = $1")
+    .bind(source_id)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
 
-  let old = Uuid::from_slice(&sealed[1..17]).unwrap();
-  let encryption = format!("/api/v1/orgs/{org}/encryption");
+  let old_key = Uuid::from_slice(&signing_before[1..17]).unwrap();
+  assert_eq!(
+    Uuid::from_slice(&source_before[1..17]).unwrap(),
+    old_key,
+    "both secrets start under the initial org data key"
+  );
+  let uses_before: i64 = sqlx::query_scalar("SELECT org_key_uses($1)")
+    .bind(old_key)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert!(uses_before >= 2, "org_key_uses must count both tables ({uses_before})");
+
+  // Trigger rotation and run the background re-sealer to completion.
   let rotated = app
-    .request(Method::POST, &format!("{encryption}/rotate"), Some(&cookie), None)
+    .request(
+      Method::POST,
+      &format!("/api/v1/orgs/{org}/encryption/rotate"),
+      Some(&cookie),
+      None,
+    )
     .await;
   assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
   ferricheck_server::engine::encryption::rotate(&app.state).await.unwrap();
-  let moved: Vec<u8> = sqlx::query_scalar("SELECT anthropic_key FROM organizations WHERE id = $1")
-    .bind(org_id)
+
+  let signing_after: Vec<u8> =
+    sqlx::query_scalar("SELECT private_key_encrypted FROM project_signing_keys WHERE key_id = $1")
+      .bind(&signing_key_id)
+      .fetch_one(&app.state.db)
+      .await
+      .unwrap();
+  let source_after: Vec<u8> = sqlx::query_scalar("SELECT secret_ciphertext FROM change_event_sources WHERE id = $1")
+    .bind(source_id)
     .fetch_one(&app.state.db)
     .await
     .unwrap();
-  assert_ne!(&moved[1..17], old.as_bytes(), "the key moved to the new data key");
-  assert!(app.state.ai.key_for(org_id).await.unwrap().own);
 
-  let removed = app.request(Method::DELETE, &path, Some(&cookie), None).await;
-  assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.body);
-  let again = app.request(Method::DELETE, &path, Some(&cookie), None).await;
-  assert_eq!(again.status, StatusCode::NOT_FOUND, "{}", again.body);
-  let audited: Vec<String> = sqlx::query_scalar(
-    "SELECT action FROM audit_log WHERE org_id = $1 AND action LIKE 'organization.anthropic%' ORDER BY id",
-  )
-  .bind(org_id)
-  .fetch_all(&app.state.db)
-  .await
-  .unwrap();
-  assert_eq!(
-    audited,
-    ["organization.anthropic_key_set", "organization.anthropic_key_removed"]
+  assert_ne!(
+    &signing_after[1..17],
+    old_key.as_bytes(),
+    "project_signing_keys.private_key_encrypted must move to the new org data key"
   );
+  assert_ne!(
+    &source_after[1..17],
+    old_key.as_bytes(),
+    "change_event_sources.secret_ciphertext must move to the new org data key"
+  );
+
+  // Old key must now have 0 uses; once past the 1-day retirement grace window,
+  // the next rotation pass purges it completely from `org_keys`.
+  let uses_after: i64 = sqlx::query_scalar("SELECT org_key_uses($1)")
+    .bind(old_key)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(uses_after, 0);
+  sqlx::query("UPDATE org_keys SET retired_at = now() - interval '2 days' WHERE id = $1")
+    .bind(old_key)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+  ferricheck_server::engine::encryption::rotate(&app.state).await.unwrap();
+  let old_key_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM org_keys WHERE id = $1")
+    .bind(old_key)
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+  assert_eq!(old_key_rows, 0, "retired org data key must be purged after re-sealing");
+
+  // Both secrets remain decryptable with their dedicated purposes after old key purge.
+  let opened_signing = app
+    .state
+    .keys
+    .open(org_id, Purpose::ProjectSigningKey, &signing_after)
+    .await
+    .expect("project signing key must remain decryptable after old key purge");
+  assert_eq!(opened_signing.len(), 32, "Ed25519 private key seed is 32 bytes");
+
+  let opened_source = app
+    .state
+    .keys
+    .open(org_id, Purpose::ChangeEventSourceSecret, &source_after)
+    .await
+    .expect("change event source secret must remain decryptable after old key purge");
+  assert_eq!(String::from_utf8(opened_source).unwrap(), expected_secret);
 }
 
 /// An audit destination's secret moves to the new key while audit writes
@@ -445,11 +448,7 @@ async fn an_organizations_anthropic_key_is_write_only_unmetered_and_rotates(pool
 async fn a_rotation_moves_a_destination_s_secret_past_audit_writes(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
-    .bind(&org)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &org, "enterprise").await;
   let made = app
     .post(
       &format!("/api/v1/orgs/{org}/audit-destinations"),
@@ -505,11 +504,7 @@ async fn a_rotation_moves_a_destination_s_secret_past_audit_writes(pool: PgPool)
 async fn a_rotation_moves_the_secret_of_a_destination_written_all_the_time(pool: PgPool) {
   let app = TestApp::new(pool.clone());
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
-    .bind(&org)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &org, "enterprise").await;
   let made = app
     .post(
       &format!("/api/v1/orgs/{org}/audit-destinations"),

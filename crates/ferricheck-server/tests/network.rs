@@ -20,11 +20,7 @@ fn behind_proxy(pool: PgPool) -> TestApp {
 }
 
 async fn enterprise(app: &TestApp, org: &str) {
-  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
-    .bind(org)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, org, "enterprise").await;
 }
 
 async fn from(app: &TestApp, method: Method, path: &str, auth: &str, address: &str, body: Option<Value>) -> Response {

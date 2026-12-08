@@ -1010,15 +1010,15 @@ async fn get_masks(
   Query(query): Query<VisualMaskQuery>,
 ) -> ApiResult<Json<VisualMasks>> {
   let (name, browser) = validate_mask_key(&query.name, &query.browser)?;
-  // Runtime query with bind parameters for the newly migrated `visual_masks` table so SQLX_OFFLINE stays valid.
-  let row: Option<VisualMasksRow> = sqlx::query_as(
+  let row = sqlx::query_as!(
+    VisualMasksRow,
     "SELECT regions, updated_at FROM visual_masks
      WHERE project_id = $1 AND test_id = $2 AND name = $3 AND browser = $4",
+    access.project_id,
+    query.test_id,
+    &name,
+    &browser,
   )
-  .bind(access.project_id)
-  .bind(query.test_id)
-  .bind(&name)
-  .bind(&browser)
   .fetch_optional(&state.db)
   .await?;
   let (regions, updated_at) = match row {
@@ -1052,31 +1052,31 @@ async fn put_masks(
   access.allow(ProjectAction::VisualReview)?;
   let request = validate_save_masks(request)?;
   let mut tx = state.db.begin().await?;
-  // Runtime query with bind parameters checking test membership in the project.
-  let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tests WHERE id = $1 AND project_id = $2)")
-    .bind(request.test_id)
-    .bind(access.project_id)
-    .fetch_one(&mut *tx)
-    .await?;
+  let exists = sqlx::query_scalar!(
+    r#"SELECT EXISTS (SELECT 1 FROM tests WHERE id = $1 AND project_id = $2) AS "exists!""#,
+    request.test_id,
+    access.project_id,
+  )
+  .fetch_one(&mut *tx)
+  .await?;
   if !exists {
     return Err(ApiError::NotFound("test"));
   }
   let regions_json = serde_json::to_value(&request.regions).map_err(anyhow::Error::from)?;
-  // Runtime query with bind parameters for the newly migrated `visual_masks` table so SQLX_OFFLINE stays valid.
-  let updated_at: DateTime<Utc> = sqlx::query_scalar(
+  let updated_at = sqlx::query_scalar!(
     "INSERT INTO visual_masks (org_id, project_id, test_id, name, browser, regions, updated_by, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, now())
      ON CONFLICT (project_id, test_id, name, browser)
      DO UPDATE SET regions = EXCLUDED.regions, updated_by = EXCLUDED.updated_by, updated_at = now()
      RETURNING updated_at",
+    access.org_id,
+    access.project_id,
+    request.test_id,
+    &request.name,
+    &request.browser,
+    regions_json,
+    access.actor.user_id(),
   )
-  .bind(access.org_id)
-  .bind(access.project_id)
-  .bind(request.test_id)
-  .bind(&request.name)
-  .bind(&request.browser)
-  .bind(regions_json)
-  .bind(access.actor.user_id())
   .fetch_one(&mut *tx)
   .await?;
   audit::record(

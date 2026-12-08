@@ -1579,10 +1579,10 @@ async fn carry_over_triage(
   unique_fps.sort();
   unique_fps.dedup();
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let priors = sqlx::query_as::<_, PriorTriageRow>(
-    "SELECT DISTINCT ON (tr.error_fingerprint)
-            tr.error_fingerprint,
+  let priors = sqlx::query_as!(
+    PriorTriageRow,
+    r#"SELECT DISTINCT ON (tr.error_fingerprint)
+            tr.error_fingerprint AS "error_fingerprint!",
             st.category,
             st.issue_url,
             st.note
@@ -1594,12 +1594,12 @@ async fn carry_over_triage(
        AND tr.error_fingerprint = ANY($3)
        AND st.suite_run_id <> $4
        AND tr.status IN ('failed', 'timed_out')
-     ORDER BY tr.error_fingerprint, st.updated_at DESC, st.suite_run_id DESC",
+     ORDER BY tr.error_fingerprint, st.updated_at DESC, st.suite_run_id DESC"#,
+    project_id,
+    org_id,
+    &unique_fps,
+    suite_run_id,
   )
-  .bind(project_id)
-  .bind(org_id)
-  .bind(&unique_fps)
-  .bind(suite_run_id)
   .fetch_all(&mut *conn)
   .await?;
 
@@ -1611,8 +1611,8 @@ async fn carry_over_triage(
     priors.iter().map(|row| (row.error_fingerprint.as_str(), row)).collect();
 
   let mut test_ids: Vec<Uuid> = Vec::new();
-  let mut categories: Vec<Option<String>> = Vec::new();
-  let mut issue_urls: Vec<Option<String>> = Vec::new();
+  let mut categories: Vec<String> = Vec::new();
+  let mut issue_urls: Vec<String> = Vec::new();
   let mut notes: Vec<String> = Vec::new();
 
   for (test_id, fingerprint) in &by_test {
@@ -1620,8 +1620,8 @@ async fn carry_over_triage(
       continue;
     };
     test_ids.push(*test_id);
-    categories.push(prior.category.clone());
-    issue_urls.push(prior.issue_url.clone());
+    categories.push(prior.category.clone().unwrap_or_default());
+    issue_urls.push(prior.issue_url.clone().unwrap_or_default());
     notes.push(format_carried_over_note(prior.note.as_deref()));
   }
 
@@ -1629,20 +1629,19 @@ async fn carry_over_triage(
     return Ok(());
   }
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  sqlx::query(
+  sqlx::query!(
     "INSERT INTO suite_test_triage
        (suite_run_id, test_id, org_id, category, issue_url, note, updated_by_name, updated_at)
-     SELECT $1, v.test_id, $2, v.category, v.issue_url, v.note, 'Auto-triage', now()
+     SELECT $1, v.test_id, $2, nullif(v.category, ''), nullif(v.issue_url, ''), v.note, 'Auto-triage', now()
      FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[]) AS v(test_id, category, issue_url, note)
      ON CONFLICT (suite_run_id, test_id) DO NOTHING",
+    suite_run_id,
+    org_id,
+    &test_ids,
+    &categories,
+    &issue_urls,
+    &notes,
   )
-  .bind(suite_run_id)
-  .bind(org_id)
-  .bind(&test_ids)
-  .bind(&categories)
-  .bind(&issue_urls)
-  .bind(&notes)
   .execute(&mut *conn)
   .await?;
   Ok(())
@@ -1659,8 +1658,8 @@ async fn fingerprint_and_carry_over_triage(
   suite_run_id: Uuid,
   suite_unit_id: Option<Uuid>,
 ) -> sqlx::Result<()> {
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let rows = sqlx::query_as::<_, UnfingerprintedResultRow>(
+  let rows = sqlx::query_as!(
+    UnfingerprintedResultRow,
     "SELECT id, test_id, error, error_stack
      FROM test_results
      WHERE suite_run_id = $1
@@ -1668,9 +1667,9 @@ async fn fingerprint_and_carry_over_triage(
        AND status IN ('failed', 'timed_out')
        AND error_fingerprint IS NULL
      ORDER BY seq ASC, id ASC",
+    suite_run_id,
+    suite_unit_id,
   )
-  .bind(suite_run_id)
-  .bind(suite_unit_id)
   .fetch_all(&mut *conn)
   .await?;
 
@@ -1693,15 +1692,14 @@ async fn fingerprint_and_carry_over_triage(
     return Ok(());
   }
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  sqlx::query(
+  sqlx::query!(
     "UPDATE test_results AS tr
      SET error_fingerprint = v.fp
      FROM unnest($1::uuid[], $2::text[]) AS v(id, fp)
      WHERE tr.id = v.id",
+    &result_ids,
+    &fingerprints,
   )
-  .bind(&result_ids)
-  .bind(&fingerprints)
   .execute(&mut *conn)
   .await?;
 

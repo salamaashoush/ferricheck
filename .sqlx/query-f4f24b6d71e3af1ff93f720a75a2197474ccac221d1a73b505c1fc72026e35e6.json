@@ -1,0 +1,125 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name, description, check_ids, sli_kind, latency_threshold_ms,\n            target_pct, window_days, min_runs_for_alert, enabled\n     FROM slos\n     WHERE project_id = $1 AND org_id = $2\n     ORDER BY created_at ASC, id ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "check_ids",
+        "type_info": "UuidArray",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "check_ids"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sli_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "sli_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "latency_threshold_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "latency_threshold_ms"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "target_pct",
+        "type_info": "Float8",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "target_pct"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "window_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "window_days"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "min_runs_for_alert",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "min_runs_for_alert"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "enabled",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "slos",
+            "name": "enabled"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f4f24b6d71e3af1ff93f720a75a2197474ccac221d1a73b505c1fc72026e35e6"
+}

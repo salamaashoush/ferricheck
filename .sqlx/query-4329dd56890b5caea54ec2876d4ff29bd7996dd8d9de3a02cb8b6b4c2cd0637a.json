@@ -1,0 +1,117 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT date_trunc('hour', r.started_at) AS \"bucket!\",\n              count(*)::bigint AS \"samples!\",\n              count((r.detail->'timings'->>'dnsMs')::float8)::bigint AS \"dns_samples!\",\n              coalesce(sum((r.detail->'timings'->>'dnsMs')::float8), 0)::float8 AS \"dns_sum!\",\n              count((r.detail->'timings'->>'connectMs')::float8)::bigint AS \"connect_samples!\",\n              coalesce(sum((r.detail->'timings'->>'connectMs')::float8), 0)::float8 AS \"connect_sum!\",\n              count((r.detail->'timings'->>'tlsMs')::float8)::bigint AS \"tls_samples!\",\n              coalesce(sum((r.detail->'timings'->>'tlsMs')::float8), 0)::float8 AS \"tls_sum!\",\n              count((r.detail->'timings'->>'firstByteMs')::float8)::bigint AS \"first_byte_samples!\",\n              coalesce(sum((r.detail->'timings'->>'firstByteMs')::float8), 0)::float8 AS \"first_byte_sum!\",\n              count((r.detail->'timings'->>'downloadMs')::float8)::bigint AS \"download_samples!\",\n              coalesce(sum((r.detail->'timings'->>'downloadMs')::float8), 0)::float8 AS \"download_sum!\",\n              count((r.detail->'timings'->>'totalMs')::float8)::bigint AS \"total_samples!\",\n              coalesce(sum((r.detail->'timings'->>'totalMs')::float8), 0)::float8 AS \"total_sum!\"\n       FROM runs r\n       JOIN checks c ON c.id = r.check_id\n       WHERE r.check_id = $1\n         AND c.project_id = $2\n         AND r.id >= uuid_floor($3::timestamptz - interval '1 day')\n         AND r.started_at >= $3\n         AND ($4::uuid IS NULL OR r.location_id = $4)\n         AND r.detail ? 'timings'\n       GROUP BY 1\n       ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "bucket!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "samples!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "dns_samples!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "dns_sum!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "connect_samples!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "connect_sum!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "tls_samples!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "tls_sum!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "first_byte_samples!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "first_byte_sum!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "download_samples!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "download_sum!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "total_samples!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "total_sum!",
+        "type_info": "Float8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "4329dd56890b5caea54ec2876d4ff29bd7996dd8d9de3a02cb8b6b4c2cd0637a"
+}

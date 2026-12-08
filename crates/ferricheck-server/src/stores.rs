@@ -500,7 +500,7 @@ impl Store {
   async fn direct(&self, state: &AppState, call: Call) -> anyhow::Result<Reply> {
     let client = match &self.ca_certificate {
       None => state.egress.clone(),
-      Some(pem) => crate::egress::Egress::trusting(state.config.allow_private_egress, pem.as_bytes())?,
+      Some(pem) => crate::egress::Egress::trusting_with_policy(state.egress.policy().clone(), pem.as_bytes())?,
     };
     let mut request = client.request(call.method, call.url).body(call.body);
     for (name, value) in call.headers {

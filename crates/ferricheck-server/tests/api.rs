@@ -2640,11 +2640,7 @@ async fn keys_confirm_deletes_and_wide_pauses(pool: PgPool) {
   let app = TestApp::new(pool);
   let (cookie, org) = app.signup("salama@example.com", "Acme").await;
   // Eleven checks, past Free's ten.
-  sqlx::query("UPDATE organizations SET assigned_plan = 'pro' WHERE slug = $1")
-    .bind(&org)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &org, "pro").await;
   let (location, _) = app.location(&cookie, &org).await;
   let token = api_key(&app, &cookie, &org, "member").await;
   let deploy_path = format!("/api/v1/orgs/{org}/projects/web/deploy");
@@ -2950,7 +2946,10 @@ async fn recordings_are_checked_scoped_limited_and_audited(pool: PgPool) {
 
   // As many as the Free plan allows may be open at once; one more is
   // refused, not queued.
-  for _ in 1..ferricheck_server::plans::Plan::Free.limits().max_sessions {
+  for _ in 1..ferricheck_server::cloud::QuotaPolicy::cloud(90)
+    .limits("free")
+    .max_sessions
+  {
     assert_eq!(
       app.post(&base, &cookie, input(json!({}))).await.status,
       StatusCode::CREATED

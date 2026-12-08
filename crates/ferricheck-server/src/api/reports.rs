@@ -390,20 +390,20 @@ async fn load_sla_extras(db: &sqlx::PgPool, check_ids: &[Uuid], range: &Range) -
   if check_ids.is_empty() {
     return Ok(SlaExtras::default());
   }
-  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
-  let latency_rows = sqlx::query_as::<_, CheckLatencyRow>(
-    "SELECT h.check_id,
-            coalesce(sum(h.degraded), 0)::bigint AS degraded,
-            coalesce(histogram_sum(h.histogram), '{}') AS histogram
-     FROM check_stats_hourly h
-     WHERE h.check_id = ANY($1)
-       AND h.hour > $2::timestamptz - interval '1 hour'
-       AND h.hour < $3
-     GROUP BY h.check_id",
+  let latency_rows = sqlx::query_as!(
+    CheckLatencyRow,
+    r#"SELECT h.check_id,
+              coalesce(sum(h.degraded), 0)::bigint AS "degraded!",
+              coalesce(histogram_sum(h.histogram), '{}') AS "histogram!"
+       FROM check_stats_hourly h
+       WHERE h.check_id = ANY($1)
+         AND h.hour > $2::timestamptz - interval '1 hour'
+         AND h.hour < $3
+       GROUP BY h.check_id"#,
+    check_ids,
+    range.from,
+    range.to,
   )
-  .bind(check_ids)
-  .bind(range.from)
-  .bind(range.to)
   .fetch_all(db)
   .await?;
   let mut latency_by_check: FxHashMap<Uuid, CheckLatency> = FxHashMap::default();
@@ -416,25 +416,25 @@ async fn load_sla_extras(db: &sqlx::PgPool, check_ids: &[Uuid], range: &Range) -
     latency_by_check.insert(row.check_id, entry);
   }
 
-  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
-  let loc_rows = sqlx::query_as::<_, LocationSlaDbRow>(
-    "SELECT h.location_id,
-            coalesce(l.name, h.location_id::text) AS location_name,
-            coalesce(sum(h.runs - h.maintenance_runs), 0)::bigint AS runs,
-            coalesce(sum(h.failures - h.maintenance_failures), 0)::bigint AS failures,
-            coalesce(histogram_sum(h.histogram), '{}') AS histogram
-     FROM check_stats_hourly h
-     LEFT JOIN locations l ON l.id = h.location_id
-     WHERE h.check_id = ANY($1)
-       AND h.hour > $2::timestamptz - interval '1 hour'
-       AND h.hour < $3
-     GROUP BY h.location_id, l.name
-     HAVING sum(h.runs - h.maintenance_runs) > 0
-     ORDER BY location_name, h.location_id",
+  let loc_rows = sqlx::query_as!(
+    LocationSlaDbRow,
+    r#"SELECT h.location_id,
+              coalesce(l.name, h.location_id::text) AS "location_name!",
+              coalesce(sum(h.runs - h.maintenance_runs), 0)::bigint AS "runs!",
+              coalesce(sum(h.failures - h.maintenance_failures), 0)::bigint AS "failures!",
+              coalesce(histogram_sum(h.histogram), '{}') AS "histogram!"
+       FROM check_stats_hourly h
+       LEFT JOIN locations l ON l.id = h.location_id
+       WHERE h.check_id = ANY($1)
+         AND h.hour > $2::timestamptz - interval '1 hour'
+         AND h.hour < $3
+       GROUP BY h.location_id, l.name
+       HAVING sum(h.runs - h.maintenance_runs) > 0
+       ORDER BY 2, h.location_id"#,
+    check_ids,
+    range.from,
+    range.to,
   )
-  .bind(check_ids)
-  .bind(range.from)
-  .bind(range.to)
   .fetch_all(db)
   .await?;
   let by_location = loc_rows
@@ -456,22 +456,22 @@ async fn load_sla_extras(db: &sqlx::PgPool, check_ids: &[Uuid], range: &Range) -
     })
     .collect();
 
-  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
-  let daily_rows = sqlx::query_as::<_, DailyTotals>(
-    "SELECT to_char(h.hour AT TIME ZONE $4, 'YYYY-MM-DD') AS day,
-            coalesce(sum(h.runs - h.maintenance_runs), 0)::bigint AS runs,
-            coalesce(sum(h.failures - h.maintenance_failures), 0)::bigint AS failures
-     FROM check_stats_hourly h
-     WHERE h.check_id = ANY($1)
-       AND h.hour > $2::timestamptz - interval '1 hour'
-       AND h.hour < $3
-     GROUP BY 1
-     ORDER BY 1",
+  let daily_rows = sqlx::query_as!(
+    DailyTotals,
+    r#"SELECT to_char(h.hour AT TIME ZONE $4, 'YYYY-MM-DD') AS "day!",
+              coalesce(sum(h.runs - h.maintenance_runs), 0)::bigint AS "runs!",
+              coalesce(sum(h.failures - h.maintenance_failures), 0)::bigint AS "failures!"
+       FROM check_stats_hourly h
+       WHERE h.check_id = ANY($1)
+         AND h.hour > $2::timestamptz - interval '1 hour'
+         AND h.hour < $3
+       GROUP BY 1
+       ORDER BY 1"#,
+    check_ids,
+    range.from,
+    range.to,
+    &range.timezone,
   )
-  .bind(check_ids)
-  .bind(range.from)
-  .bind(range.to)
-  .bind(&range.timezone)
   .fetch_all(db)
   .await?;
 
@@ -805,45 +805,45 @@ async fn reliability(
   let now = Utc::now();
   let since = now - Duration::days(days);
 
-  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
-  let incident_rows = sqlx::query_as::<_, IncidentSample>(
-    "SELECT i.status, i.opened_at, i.acknowledged_at, i.resolved_at,
-            i.check_id, c.name AS check_name, p.slug AS project_slug
-     FROM incidents i
-     JOIN projects p ON p.id = i.project_id
-     LEFT JOIN checks c ON c.id = i.check_id
-     WHERE i.org_id = $1
-       AND p.deleted_at IS NULL
-       AND ($2::uuid[] IS NULL OR i.project_id = ANY($2))
-       AND i.opened_at >= $3
-       AND i.resolution IS DISTINCT FROM 'not_an_incident'",
+  let incident_rows = sqlx::query_as!(
+    IncidentSample,
+    r#"SELECT i.status, i.opened_at, i.acknowledged_at, i.resolved_at,
+              i.check_id, c.name AS "check_name?", p.slug AS project_slug
+       FROM incidents i
+       JOIN projects p ON p.id = i.project_id
+       LEFT JOIN checks c ON c.id = i.check_id
+       WHERE i.org_id = $1
+         AND p.deleted_at IS NULL
+         AND ($2::uuid[] IS NULL OR i.project_id = ANY($2))
+         AND i.opened_at >= $3
+         AND i.resolution IS DISTINCT FROM 'not_an_incident'"#,
+    access.org_id,
+    projects,
+    since,
   )
-  .bind(access.org_id)
-  .bind(projects)
-  .bind(since)
   .fetch_all(&state.db)
   .await?;
 
-  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
-  let failure_causes = sqlx::query_as::<_, FailureCauseCount>(
-    "SELECT coalesce(nullif(r.detail->'verdict'->>'kind', ''), nullif(r.error_cause, ''), 'unknown') AS kind,
-            count(*)::bigint AS count
-     FROM runs r
-     JOIN checks c ON c.id = r.check_id
-     JOIN projects p ON p.id = c.project_id
-     WHERE r.org_id = $1
-       AND p.deleted_at IS NULL
-       AND ($2::uuid[] IS NULL OR c.project_id = ANY($2))
-       AND r.id >= uuid_floor($3::timestamptz - interval '1 day')
-       AND r.started_at >= $3
-       AND r.status IN ('failed', 'error')
-     GROUP BY 1
-     ORDER BY 2 DESC, 1 ASC
-     LIMIT 15",
+  let failure_causes = sqlx::query_as!(
+    FailureCauseCount,
+    r#"SELECT coalesce(nullif(r.detail->'verdict'->>'kind', ''), nullif(r.error_cause, ''), 'unknown') AS "kind!",
+              count(*)::bigint AS "count!"
+       FROM runs r
+       JOIN checks c ON c.id = r.check_id
+       JOIN projects p ON p.id = c.project_id
+       WHERE r.org_id = $1
+         AND p.deleted_at IS NULL
+         AND ($2::uuid[] IS NULL OR c.project_id = ANY($2))
+         AND r.id >= uuid_floor($3::timestamptz - interval '1 day')
+         AND r.started_at >= $3
+         AND r.status IN ('failed', 'error')
+       GROUP BY 1
+       ORDER BY 2 DESC, 1 ASC
+       LIMIT 15"#,
+    access.org_id,
+    projects,
+    since,
   )
-  .bind(access.org_id)
-  .bind(projects)
-  .bind(since)
   .fetch_all(&state.db)
   .await?;
 

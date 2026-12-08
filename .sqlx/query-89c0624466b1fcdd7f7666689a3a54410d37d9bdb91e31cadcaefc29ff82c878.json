@@ -1,0 +1,104 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT tr.suite_run_id AS \"suite_run_id!\",\n              tr.test_id,\n              t.file,\n              t.title_path,\n              t.config_project,\n              bool_or(tr.status IN ('failed', 'timed_out')) AS \"failed_once!\",\n              (array_agg(tr.status ORDER BY tr.delivery DESC, tr.attempt DESC, tr.seq DESC))[1] AS \"latest_status!\",\n              (array_agg(tr.duration_ms ORDER BY tr.delivery DESC, tr.attempt DESC, tr.seq DESC))[1] AS duration_ms,\n              bool_or(tr.final) AS \"settled!\"\n       FROM test_results tr\n       JOIN tests t ON t.id = tr.test_id\n       WHERE tr.suite_run_id = ANY($1)\n       GROUP BY tr.suite_run_id, tr.test_id, t.file, t.title_path, t.config_project\n       ORDER BY t.file, t.title_path, tr.suite_run_id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "suite_run_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "suite_run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "test_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "test_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "file",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "file"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "title_path",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "title_path"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "config_project",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tests",
+            "name": "config_project"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "failed_once!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "latest_status!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "duration_ms",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "settled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "89c0624466b1fcdd7f7666689a3a54410d37d9bdb91e31cadcaefc29ff82c878"
+}

@@ -67,32 +67,23 @@ pub const RESERVED_ORG_SLUGS: &[&str] = &[
   "authorize",
   "device",
   "docs",
-  "dpa",
   "forgot-password",
   "install",
   "invite",
-  "legal",
   "login",
   "mcp",
   "network-recovery",
   "onboarding",
   "orgs",
   "ping",
-  "pricing",
-  "privacy",
-  "product",
   "reset-password",
   "respond",
   "runner",
   "scim",
-  "security",
-  "self-hosting",
   "shared",
   "signup",
-  "site",
   "sockets",
   "status",
-  "terms",
   "trace",
   "tunnel",
   "verify-email",
@@ -240,8 +231,10 @@ async fn create(
     .await?;
     let owned = sqlx::query!(
       r#"SELECT count(*) AS "total!",
-                count(*) FILTER (WHERE o.plan = 'free') AS "free!"
-         FROM memberships m JOIN organizations o ON o.id = m.org_id
+                count(*) FILTER (WHERE coalesce(b.plan, 'free') = 'free') AS "free!"
+         FROM memberships m
+         JOIN organizations o ON o.id = m.org_id
+         LEFT JOIN organization_billing b ON b.org_id = o.id
          WHERE m.user_id = $1 AND m.role = 'owner' AND m.suspended_at IS NULL AND o.deletion_requested_at IS NULL"#,
       user
     )
@@ -332,7 +325,11 @@ async fn needs_code(state: &AppState, access: &OrgAccess) -> ApiResult<bool> {
   responses((status = 200, body = Organization)))]
 async fn get_org(State(state): State<AppState>, access: OrgAccess) -> ApiResult<Json<Organization>> {
   let row = sqlx::query!(
-    "SELECT id, slug, name, plan, require_mfa, members_create_projects, created_at FROM organizations WHERE id = $1",
+    r#"SELECT o.id, o.slug, o.name, coalesce(b.plan, 'free') AS "plan!",
+              o.require_mfa, o.members_create_projects, o.created_at
+       FROM organizations o
+       LEFT JOIN organization_billing b ON b.org_id = o.id
+       WHERE o.id = $1"#,
     access.org_id
   )
   .fetch_one(&state.db)
@@ -398,10 +395,12 @@ async fn update_org(
   .fetch_one(&mut *tx)
   .await?;
   let row = sqlx::query!(
-    "UPDATE organizations SET name = coalesce($2, name), slug = coalesce($3, slug), require_mfa = coalesce($4, require_mfa),
+    r#"UPDATE organizations SET name = coalesce($2, name), slug = coalesce($3, slug), require_mfa = coalesce($4, require_mfa),
                               members_create_projects = coalesce($5, members_create_projects)
-     WHERE id = $1
-     RETURNING id, slug, name, plan, require_mfa, members_create_projects, created_at",
+       WHERE id = $1
+       RETURNING id, slug, name,
+                 coalesce((SELECT b.plan FROM organization_billing b WHERE b.org_id = organizations.id), 'free') AS "plan!",
+                 require_mfa, members_create_projects, created_at"#,
     access.org_id,
     name,
     slug,
@@ -462,7 +461,7 @@ async fn delete_org(State(state): State<AppState>, access: OrgAccess) -> ApiResu
     json!({}),
   )
   .await?;
-  if let Some(subscription) = crate::billing::report::end_subscription(&mut tx, access.org_id).await? {
+  if let Some(subscription) = state.billing.end_subscription(&mut tx, access.org_id).await? {
     audit::record(
       &mut *tx,
       &access,
@@ -1385,7 +1384,7 @@ mod tests {
     let migration = files
       .iter()
       .map(|path| std::fs::read_to_string(path).unwrap())
-      .rfind(|sql| sql.contains("ADD CONSTRAINT organizations_slug_reserved"))
+      .rfind(|sql| sql.contains("CONSTRAINT organizations_slug_reserved"))
       .expect("a migration adds organizations_slug_reserved");
     for slug in RESERVED_ORG_SLUGS {
       assert!(

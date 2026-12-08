@@ -962,25 +962,24 @@ async fn store_change_event(
   let metadata = sanitize_metadata(event.metadata);
   let occurred_at = event.occurred_at.unwrap_or_else(Utc::now);
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let event_id = sqlx::query_scalar::<_, Uuid>(
+  let event_id = sqlx::query_scalar!(
     "INSERT INTO change_events (
        org_id, project_id, kind, title, version, environment, commit_sha, url, source, metadata, occurred_at
      )
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
      RETURNING id",
+    source.org_id,
+    source.project_id,
+    event.kind.as_str(),
+    &title,
+    version,
+    environment,
+    commit_sha,
+    url,
+    &origin,
+    metadata,
+    occurred_at,
   )
-  .bind(source.org_id)
-  .bind(source.project_id)
-  .bind(event.kind.as_str())
-  .bind(&title)
-  .bind(&version)
-  .bind(&environment)
-  .bind(&commit_sha)
-  .bind(&url)
-  .bind(&origin)
-  .bind(&metadata)
-  .bind(occurred_at)
   .fetch_one(&mut **tx)
   .await?;
 
@@ -1014,8 +1013,8 @@ async fn receive_change_event(
   headers: HeaderMap,
   body: Bytes,
 ) -> ApiResult<(StatusCode, Json<ChangeEventReceived>)> {
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let source = sqlx::query_as::<_, InboundChangeSourceRow>(
+  let source = sqlx::query_as!(
+    InboundChangeSourceRow,
     "SELECT s.org_id, s.project_id, s.provider, s.secret_ciphertext, s.environment
      FROM change_event_sources s
      JOIN projects p ON p.id = s.project_id
@@ -1025,8 +1024,8 @@ async fn receive_change_event(
        AND p.deleted_at IS NULL
        AND p.archived_at IS NULL
        AND o.deletion_requested_at IS NULL",
+    source_id,
   )
-  .bind(source_id)
   .fetch_optional(&state.db)
   .await?
   .ok_or(ApiError::NotFound("change event source"))?;
@@ -1066,11 +1065,12 @@ async fn receive_change_event(
   })?;
 
   let mut tx = state.db.begin().await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  sqlx::query("UPDATE change_event_sources SET last_received_at = now() WHERE id = $1")
-    .bind(source_id)
-    .execute(&mut *tx)
-    .await?;
+  sqlx::query!(
+    "UPDATE change_event_sources SET last_received_at = now() WHERE id = $1",
+    source_id,
+  )
+  .execute(&mut *tx)
+  .await?;
 
   let Some(event) = parsed else {
     tx.commit().await?;

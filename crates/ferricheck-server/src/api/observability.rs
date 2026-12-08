@@ -198,7 +198,10 @@ fn valid_endpoint(state: &AppState, endpoint: &str) -> Result<(), ApiError> {
   if url.scheme() != "https" && !(url.scheme() == "http" && local) {
     return Err(ApiError::invalid(field, "the collector's endpoint must use https"));
   }
-  crate::egress::check_url(endpoint, state.config.allow_private_egress).map_err(|e| ApiError::invalid(field, e))
+  state
+    .egress
+    .check_url(endpoint)
+    .map_err(|e| ApiError::invalid(field, e))
 }
 
 fn valid_headers(headers: &BTreeMap<String, String>) -> Result<(), ApiError> {

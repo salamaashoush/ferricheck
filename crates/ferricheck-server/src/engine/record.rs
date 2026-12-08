@@ -178,10 +178,10 @@ impl CheckFacts {
     let days = |value: Option<i32>| value.and_then(|days| u32::try_from(days).ok());
     let limits = state
       .effective_limits(&self.plan)
-      .narrowed(&crate::plans::DataControls {
+      .narrowed(&crate::cloud::DataControls {
         artifact_retention_days: days(self.artifact_retention_days),
         video_retention_days: days(self.video_retention_days),
-        ..crate::plans::DataControls::default()
+        ..crate::cloud::DataControls::default()
       });
     Retention {
       artifact_days: limits.artifact_days,
@@ -243,7 +243,7 @@ async fn fetch_check_facts(
   let Some(row) = sqlx::query!(
     r#"SELECT c.name,c.kind,c.project_id,c.retries,c.degraded_ms,c.failure_threshold,c.recovery_threshold,
 c.retry_delay_seconds,c.retry_backoff,c.retry_elsewhere,c.location_quorum,c.muted_until,c.version,c.severity,
-o.plan,o.slug AS org_slug,p.name AS project,p.slug AS project_slug,o.artifact_retention_days,o.video_retention_days,
+coalesce(b.plan,'free') AS "plan!",o.slug AS org_slug,p.name AS project,p.slug AS project_slug,o.artifact_retention_days,o.video_retention_days,
 (ob.otlp_endpoint IS NOT NULL) AS "otlp!",
 coalesce(ob.otlp_export_metrics,false) AS "otlp_export_metrics!",
 coalesce(ob.otlp_export_step_spans,true) AS "otlp_export_step_spans!",
@@ -252,7 +252,7 @@ EXISTS(SELECT 1 FROM maintenance_windows w WHERE w.org_id=c.org_id AND w.starts_
 ($3::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM runs r WHERE r.id=$3
  AND (r.status='failed' OR (r.status='error' AND coalesce(r.error_cause,'check')='check')))) AS "previous_failed!",
 uuidv7() AS "run_id!"
-FROM checks c JOIN organizations o ON o.id=c.org_id JOIN projects p ON p.id=c.project_id
+FROM checks c JOIN organizations o ON o.id=c.org_id LEFT JOIN organization_billing b ON b.org_id=o.id JOIN projects p ON p.id=c.project_id
 LEFT JOIN org_observability ob ON ob.org_id=c.org_id
 WHERE c.id=$1 AND c.org_id=$2 FOR SHARE OF c"#,
     input.check_id,
@@ -1429,16 +1429,16 @@ async fn try_reopen_in_cooldown(
   if policy.reopen_cooldown_seconds <= 0 {
     return Ok(false);
   }
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let recent = sqlx::query_as::<_, RecentResolvedIncident>(
-    "SELECT id, resolved_at, resolution
-     FROM incidents
-     WHERE check_id = $1 AND status = 'resolved' AND resolved_at IS NOT NULL
-     ORDER BY resolved_at DESC, id DESC
-     LIMIT 1
-     FOR UPDATE",
+  let recent = sqlx::query_as!(
+    RecentResolvedIncident,
+    r#"SELECT id, resolved_at AS "resolved_at!", resolution
+       FROM incidents
+       WHERE check_id = $1 AND status = 'resolved' AND resolved_at IS NOT NULL
+       ORDER BY resolved_at DESC, id DESC
+       LIMIT 1
+       FOR UPDATE"#,
+    input.check_id,
   )
-  .bind(input.check_id)
   .fetch_optional(&mut **tx)
   .await?;
 
@@ -1454,8 +1454,7 @@ async fn try_reopen_in_cooldown(
     return Ok(false);
   }
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let reopened = sqlx::query_scalar::<_, Uuid>(
+  let reopened = sqlx::query_scalar!(
     "UPDATE incidents
      SET status = 'open',
          acknowledged_at = NULL,
@@ -1470,11 +1469,11 @@ async fn try_reopen_in_cooldown(
        AND resolution = 'fixed'
        AND NOT EXISTS (SELECT 1 FROM incidents o WHERE o.check_id = $4 AND o.status <> 'resolved')
      RETURNING id",
+    recent.id,
+    run_id,
+    input.judged_location(),
+    input.check_id,
   )
-  .bind(recent.id)
-  .bind(run_id)
-  .bind(input.judged_location())
-  .bind(input.check_id)
   .fetch_optional(&mut **tx)
   .await?;
 
@@ -1489,24 +1488,24 @@ async fn try_reopen_in_cooldown(
     ),
     None => format!("Reopened within {}s cooldown", policy.reopen_cooldown_seconds),
   };
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  sqlx::query("INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'reopened', $2, $3)")
-    .bind(reopened_id)
-    .bind(&body)
-    .bind(run_id)
-    .execute(&mut **tx)
-    .await?;
+  sqlx::query!(
+    "INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'reopened', $2, $3)",
+    reopened_id,
+    &body,
+    run_id,
+  )
+  .execute(&mut **tx)
+  .await?;
   // Previous resolution deleted escalation_runs and sent a resolved alert;
   // restart alerting/status automation unless an open parent already pages.
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let under_open_parent = sqlx::query_scalar::<_, bool>(
-    "SELECT EXISTS (
-       SELECT 1 FROM incidents c
-       JOIN incidents p ON p.id = c.parent_id
-       WHERE c.id = $1 AND p.status <> 'resolved'
-     )",
+  let under_open_parent = sqlx::query_scalar!(
+    r#"SELECT EXISTS (
+         SELECT 1 FROM incidents c
+         JOIN incidents p ON p.id = c.parent_id
+         WHERE c.id = $1 AND p.status <> 'resolved'
+       ) AS "exists!""#,
+    reopened_id,
   )
-  .bind(reopened_id)
   .fetch_one(&mut **tx)
   .await?;
   if !under_open_parent {
@@ -1538,23 +1537,23 @@ async fn try_group_under_parent(
   }
   // Lock the candidate parent row FOR SHARE so a concurrent resolution cannot
   // commit an open child attached to a resolved parent.
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let candidate = sqlx::query_as::<_, GroupingCandidate>(
+  let candidate = sqlx::query_as!(
+    GroupingCandidate,
     "SELECT id, number, title, opened_at, parent_id, status
      FROM incidents
      WHERE project_id = $1
        AND parent_id IS NULL
        AND status IN ('open', 'acknowledged')
        AND id <> $2
-       AND opened_at >= $3 - make_interval(secs => $4)
+       AND opened_at >= $3::timestamptz - make_interval(secs => $4)
      ORDER BY opened_at ASC, id ASC
      LIMIT 1
      FOR SHARE",
+    check.project_id,
+    incident,
+    policy.now,
+    f64::from(policy.incident_grouping_window_seconds),
   )
-  .bind(check.project_id)
-  .bind(incident)
-  .bind(policy.now)
-  .bind(f64::from(policy.incident_grouping_window_seconds))
   .fetch_optional(&mut **tx)
   .await?;
 
@@ -1569,31 +1568,30 @@ async fn try_group_under_parent(
     return Ok(None);
   };
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  sqlx::query("UPDATE incidents SET parent_id = $2 WHERE id = $1")
-    .bind(incident)
-    .bind(parent.id)
+  sqlx::query!("UPDATE incidents SET parent_id = $2 WHERE id = $1", incident, parent.id)
     .execute(&mut **tx)
     .await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let child_number = sqlx::query_scalar::<_, i32>("SELECT number FROM incidents WHERE id = $1")
-    .bind(incident)
+  let child_number = sqlx::query_scalar!("SELECT number FROM incidents WHERE id = $1", incident)
     .fetch_one(&mut **tx)
     .await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  sqlx::query("INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'attached', $2, $3)")
-    .bind(incident)
-    .bind(format!("Auto-grouped under INC-{} {}", parent.number, parent.title))
-    .bind(run_id)
-    .execute(&mut **tx)
-    .await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  sqlx::query("INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'child_attached', $2, $3)")
-    .bind(parent.id)
-    .bind(format!("INC-{child_number} {title}"))
-    .bind(run_id)
-    .execute(&mut **tx)
-    .await?;
+  let attached_body = format!("Auto-grouped under INC-{} {}", parent.number, parent.title);
+  sqlx::query!(
+    "INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'attached', $2, $3)",
+    incident,
+    attached_body,
+    run_id,
+  )
+  .execute(&mut **tx)
+  .await?;
+  let child_body = format!("INC-{child_number} {title}");
+  sqlx::query!(
+    "INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'child_attached', $2, $3)",
+    parent.id,
+    child_body,
+    run_id,
+  )
+  .execute(&mut **tx)
+  .await?;
   // Parent already pages for the outage; attach child and skip starting a
   // duplicate escalation storm.
   alerts::incident_attached(tx, incident, parent.id).await?;
@@ -1622,11 +1620,12 @@ async fn open_or_extend(
   // FOR SHARE lock from `fetch_check_facts` to FOR UPDATE (which would deadlock
   // two concurrent runs for the same check), preventing 23505 races on
   // `incidents_one_open`.
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('incident-check:' || $1::text, 0))")
-    .bind(input.check_id)
-    .execute(&mut **tx)
-    .await?;
+  sqlx::query!(
+    "SELECT pg_advisory_xact_lock(hashtextextended('incident-check:' || $1::uuid::text, 0))",
+    input.check_id,
+  )
+  .execute(&mut **tx)
+  .await?;
 
   let existing = sqlx::query!(
     r#"WITH current AS (
@@ -1659,12 +1658,12 @@ async fn open_or_extend(
     return Ok(None);
   }
 
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let policy = sqlx::query_as::<_, ProjectIncidentPolicy>(
-    "SELECT reopen_cooldown_seconds, incident_grouping_window_seconds, now() AS now
-     FROM projects WHERE id = $1",
+  let policy = sqlx::query_as!(
+    ProjectIncidentPolicy,
+    r#"SELECT reopen_cooldown_seconds, incident_grouping_window_seconds, now() AS "now!"
+       FROM projects WHERE id = $1"#,
+    check.project_id,
   )
-  .bind(check.project_id)
   .fetch_optional(&mut **tx)
   .await?;
 

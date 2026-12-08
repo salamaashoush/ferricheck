@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n         (SELECT count(*)::bigint FROM runners WHERE revoked_at IS NULL) AS \"runners_total!\",\n         (SELECT count(*)::bigint FROM runners\n           WHERE revoked_at IS NULL\n             AND goodbye_at IS NULL\n             AND last_seen_at > now() - interval '60 seconds') AS \"runners_online!\",\n         (SELECT count(*)::bigint FROM jobs WHERE status = 'queued') AS \"queued_jobs!\",\n         (SELECT count(*)::bigint FROM jobs WHERE status IN ('offered', 'leased')) AS \"running_jobs!\",\n         (SELECT count(*)::bigint FROM organizations) AS \"orgs_count!\",\n         (SELECT count(*)::bigint FROM projects WHERE deleted_at IS NULL) AS \"projects_count!\",\n         (SELECT count(*)::bigint FROM checks) AS \"checks_count!\",\n         (SELECT count(*)::bigint FROM slos) AS \"slos_count!\",\n         (SELECT count(*)::bigint FROM incidents WHERE status <> 'resolved') AS \"open_incidents_count!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "runners_total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "runners_online!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "queued_jobs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "running_jobs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "orgs_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "projects_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "checks_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "slos_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "open_incidents_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "dc7a244083af0745c147f4ec040f424ffae9e0e912ae60c8d235263947d25f20"
+}

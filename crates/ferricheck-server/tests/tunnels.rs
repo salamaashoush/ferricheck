@@ -654,7 +654,9 @@ async fn the_plan_caps_tunnels_connected_at_once(_: PgPoolOptions, connect: PgCo
     ferricheck_server::engine::spawn_hub(&app.state);
     let plane = serve(&app).await;
     let acme = org(&app, "salama@example.com", "Acme").await;
-    let max = ferricheck_server::plans::limits("free").max_tunnels;
+    let max = ferricheck_server::cloud::QuotaPolicy::cloud(90)
+      .limits("free")
+      .max_tunnels;
     let mut keys = Vec::new();
     for n in 0..=max {
       let (_, key) = tunnel(&app, &acme, &format!("site-{n}"), json!(["localhost:3000"])).await;

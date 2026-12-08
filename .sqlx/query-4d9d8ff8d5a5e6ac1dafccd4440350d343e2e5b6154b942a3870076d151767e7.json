@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(nullif(r.detail->'verdict'->>'kind', ''), nullif(r.error_cause, ''), 'unknown') AS \"kind!\",\n              count(*)::bigint AS \"count!\"\n       FROM runs r\n       JOIN checks c ON c.id = r.check_id\n       JOIN projects p ON p.id = c.project_id\n       WHERE r.org_id = $1\n         AND p.deleted_at IS NULL\n         AND ($2::uuid[] IS NULL OR c.project_id = ANY($2))\n         AND r.id >= uuid_floor($3::timestamptz - interval '1 day')\n         AND r.started_at >= $3\n         AND r.status IN ('failed', 'error')\n       GROUP BY 1\n       ORDER BY 2 DESC, 1 ASC\n       LIMIT 15",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "4d9d8ff8d5a5e6ac1dafccd4440350d343e2e5b6154b942a3870076d151767e7"
+}

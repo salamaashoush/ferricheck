@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT to_char(h.hour AT TIME ZONE $4, 'YYYY-MM-DD') AS \"day!\",\n              coalesce(sum(h.runs - h.maintenance_runs), 0)::bigint AS \"runs!\",\n              coalesce(sum(h.failures - h.maintenance_failures), 0)::bigint AS \"failures!\"\n       FROM check_stats_hourly h\n       WHERE h.check_id = ANY($1)\n         AND h.hour > $2::timestamptz - interval '1 hour'\n         AND h.hour < $3\n       GROUP BY 1\n       ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "day!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "failures!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Timestamptz",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "e4975d6826d9d39c077faf7b79c588a003fa8639b8ef832921dab76ccdbc1535"
+}

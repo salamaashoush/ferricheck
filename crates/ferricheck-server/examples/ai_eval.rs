@@ -256,7 +256,9 @@ async fn set_up(pool: PgPool, storage: &std::path::Path) -> anyhow::Result<(Benc
 
   let api = Api::signup(plane).await?;
   sqlx::query!(
-    "UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1",
+    "INSERT INTO organization_billing (org_id, assigned_plan)
+     SELECT id, 'enterprise' FROM organizations WHERE slug = $1
+     ON CONFLICT (org_id) DO UPDATE SET assigned_plan = EXCLUDED.assigned_plan",
     api.org
   )
   .execute(&pool)

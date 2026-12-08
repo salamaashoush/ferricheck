@@ -32,7 +32,7 @@ const MAX_METADATA_BYTES: usize = 16 * 1024;
 
 /// Envelope encryption purpose binding inbound change-event webhook signing
 /// secrets under the organization's data key (`state.keys`).
-pub(crate) const CHANGE_SOURCE_SECRET_PURPOSE: Purpose = Purpose::StatusWebhookSecret;
+pub(crate) const CHANGE_SOURCE_SECRET_PURPOSE: Purpose = Purpose::ChangeEventSourceSecret;
 
 pub fn router() -> OpenApiRouter<AppState> {
   OpenApiRouter::new()
@@ -527,15 +527,15 @@ async fn list_change_event_sources(
   State(state): State<AppState>,
   access: ProjectAccess,
 ) -> ApiResult<Json<Page<ChangeEventSource>>> {
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let rows = sqlx::query_as::<_, ChangeEventSourceRow>(
+  let rows = sqlx::query_as!(
+    ChangeEventSourceRow,
     "SELECT id, project_id, name, provider, environment, enabled, created_at, last_received_at
      FROM change_event_sources
      WHERE project_id = $1 AND org_id = $2
      ORDER BY created_at DESC, id DESC",
+    access.project_id,
+    access.org_id,
   )
-  .bind(access.project_id)
-  .bind(access.org_id)
   .fetch_all(&state.db)
   .await?;
 
@@ -571,20 +571,20 @@ async fn create_change_event_source(
     .await?;
 
   let mut tx = state.db.begin().await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let row = sqlx::query_as::<_, ChangeEventSourceRow>(
+  let row = sqlx::query_as!(
+    ChangeEventSourceRow,
     "INSERT INTO change_event_sources (
        org_id, project_id, name, provider, secret_ciphertext, environment
      )
      VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING id, project_id, name, provider, environment, enabled, created_at, last_received_at",
+    access.org_id,
+    access.project_id,
+    &name,
+    input.provider.as_str(),
+    &secret_ciphertext,
+    environment,
   )
-  .bind(access.org_id)
-  .bind(access.project_id)
-  .bind(&name)
-  .bind(input.provider.as_str())
-  .bind(&secret_ciphertext)
-  .bind(&environment)
   .fetch_one(&mut *tx)
   .await?;
 
@@ -644,15 +644,14 @@ async fn delete_change_event_source(
   access.allow(ProjectAction::ChecksEdit)?;
 
   let mut tx = state.db.begin().await?;
-  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-  let name = sqlx::query_scalar::<_, String>(
+  let name = sqlx::query_scalar!(
     "DELETE FROM change_event_sources
      WHERE id = $1 AND project_id = $2 AND org_id = $3
      RETURNING name",
+    source_id,
+    access.project_id,
+    access.org_id,
   )
-  .bind(source_id)
-  .bind(access.project_id)
-  .bind(access.org_id)
   .fetch_optional(&mut *tx)
   .await?
   .ok_or(ApiError::NotFound("change event source"))?;

@@ -1,0 +1,103 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id,\n              r.browser,\n              r.status,\n              r.passed::bigint AS \"passed!\",\n              r.failed::bigint AS \"failed!\",\n              r.flaky::bigint AS \"flaky!\",\n              r.skipped::bigint AS \"skipped!\",\n              CASE WHEN r.finished_at IS NOT NULL\n                   THEN (extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000)::bigint\n              END AS duration_ms,\n              r.started_at\n       FROM suite_runs r\n       WHERE r.suite_id = $1\n         AND r.project_id = $2\n         AND ($3::text IS NULL OR r.build_id = $3)\n         AND ($4::text IS NULL OR r.commit_sha LIKE $4)\n         AND ($5::uuid IS NULL OR r.id = $5)\n       ORDER BY r.browser ASC, r.id DESC\n       LIMIT 50",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "browser",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "browser"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "passed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "flaky!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "skipped!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "duration_ms",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "suite_runs",
+            "name": "started_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      true
+    ]
+  },
+  "hash": "fb9893ab3f3659650a54da7daad9b38897cca6a4136538d0d2ddfa5e2cff4cde"
+}

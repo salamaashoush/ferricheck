@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n         SELECT 1 FROM incidents c\n         JOIN incidents p ON p.id = c.parent_id\n         WHERE c.id = $1 AND p.status <> 'resolved'\n       ) AS \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a4d956274791aadb7d378611455392975146e03f452387b155528074b5724710"
+}

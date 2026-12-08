@@ -71,10 +71,10 @@ pub async fn run_cache_invalidation(state: AppState) {
           )
           || event.kind == EventKind::ProjectUpdated
         {
-          state.status_cache.lock().clear();
+          state.status_cache.invalidate_org(event.org_id);
         }
       },
-      Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => state.status_cache.lock().clear(),
+      Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => state.status_cache.clear(),
       Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
     }
   }

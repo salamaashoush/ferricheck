@@ -37,11 +37,7 @@ async fn place(pool: PgPool) -> Place {
   let app = TestApp::new(pool);
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
   // Checks here run from two locations, past Free's one.
-  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
-    .bind(&slug)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &slug, "team").await;
   let project = app.project(&cookie, &slug).await;
   let location = app.new_location(&cookie, &slug).await;
   let runner = app.runner_from_before_keys(&location, "runner-1").await;

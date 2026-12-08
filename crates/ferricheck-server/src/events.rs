@@ -80,6 +80,8 @@ pub enum EventKind {
   StatusPageUpdated,
   #[serde(rename = "billing.updated")]
   BillingUpdated,
+  #[serde(rename = "org.updated")]
+  OrgUpdated,
 }
 
 impl EventKind {
@@ -108,6 +110,7 @@ impl EventKind {
       Self::AlertingUpdated => "alerting.updated",
       Self::StatusPageUpdated => "status_page.updated",
       Self::BillingUpdated => "billing.updated",
+      Self::OrgUpdated => "org.updated",
     }
   }
 }

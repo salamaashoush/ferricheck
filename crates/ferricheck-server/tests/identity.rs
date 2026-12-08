@@ -15,8 +15,6 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use common::{ORIGIN, TestApp};
-use ferricheck_core::Role;
-use ferricheck_server::access;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -2767,7 +2765,7 @@ fn fill(text: &str, fx: &Fixture, opened: &Opened) -> String {
 /// Routes no row above takes, and the row that shows the same check: they
 /// differ only in a body this test cannot send as JSON or in creating the
 /// session or recording the rows then act on.
-const ALSO: [(&str, &str, &str); 11] = [
+const ALSO: [(&str, &str, &str); 26] = [
   ("POST", "/projects/{project}/blobs", "/projects/{project}/blobs/missing"),
   // Deciding an agent's proposal asks for the right its action needs, of a
   // proposal this fixture has none of; cancelling the run shows the rest.
@@ -2800,6 +2798,16 @@ const ALSO: [(&str, &str, &str); 11] = [
   ),
   (
     "POST",
+    "/projects/{project}/sessions/{id}/command",
+    "/projects/{project}/sessions/{id}/end",
+  ),
+  (
+    "PATCH",
+    "/projects/{project}/sessions/{id}/tunnel",
+    "/projects/{project}/sessions/{id}/end",
+  ),
+  (
+    "POST",
     "/projects/{project}/tunnels/ephemeral",
     "/projects/{project}/tunnels/ephemeral/{id}",
   ),
@@ -2827,6 +2835,64 @@ const ALSO: [(&str, &str, &str); 11] = [
     "POST",
     "/projects/{project}/incidents/{id}/postmortem/publish",
     "/projects/{project}/incidents/{id}/postmortem",
+  ),
+  // Bot-auth signing key management checks project.edit.
+  (
+    "POST",
+    "/projects/{project}/bot-auth/keys/rotate",
+    "/projects/{project}/trust-policies",
+  ),
+  (
+    "POST",
+    "/projects/{project}/bot-auth/keys/{key_id}/revoke",
+    "/projects/{project}/trust-policies",
+  ),
+  // Change events and webhook sources check checks.edit / project.edit.
+  (
+    "POST",
+    "/projects/{project}/change-events",
+    "/projects/{project}/checks",
+  ),
+  (
+    "DELETE",
+    "/projects/{project}/change-events/{event}",
+    "/projects/{project}/checks",
+  ),
+  (
+    "POST",
+    "/projects/{project}/change-events/sources",
+    "/projects/{project}/trust-policies",
+  ),
+  (
+    "DELETE",
+    "/projects/{project}/change-events/sources/{source}",
+    "/projects/{project}/trust-policies",
+  ),
+  // SLOs check checks.edit.
+  ("POST", "/projects/{project}/slos", "/projects/{project}/checks"),
+  ("PATCH", "/projects/{project}/slos/{slo}", "/projects/{project}/checks"),
+  ("DELETE", "/projects/{project}/slos/{slo}", "/projects/{project}/checks"),
+  // Suite triage and bulk mute check suite write rights.
+  (
+    "PUT",
+    "/projects/{project}/suite-runs/{id}/tests/{test_id}/triage",
+    "/projects/{project}/suite-runs/{id}",
+  ),
+  (
+    "POST",
+    "/projects/{project}/suite-runs/{id}/tests/triage-bulk",
+    "/projects/{project}/suite-runs/{id}",
+  ),
+  (
+    "POST",
+    "/projects/{project}/suites/{id}/tests/mute-bulk",
+    "/projects/{project}/suite-runs/{id}",
+  ),
+  // Visual masks check visual settings write rights.
+  (
+    "PUT",
+    "/projects/{project}/visual/masks",
+    "/projects/{project}/visual/settings",
   ),
 ];
 
@@ -3000,11 +3066,7 @@ async fn can_matches_what_every_project_route_allows(pool: PgPool) {
     let (_, fx) = fixture(&app, role).await;
     let base = format!("/api/v1/orgs/{}", fx.org);
     // The walk opens more sessions at once than the Free plan holds.
-    sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
-      .bind(&fx.org)
-      .execute(&app.state.db)
-      .await
-      .unwrap();
+    common::assign_plan_by_slug(&app.state.db, &fx.org, "team").await;
     let (outside, _) = join(&app, &fx.org, &format!("outside-{role}@example.com"), "guest").await;
     let (subject, subject_id) = join(&app, &fx.org, &format!("{role}@example.com"), "guest").await;
     sqlx::query("INSERT INTO project_members (org_id, project_id, user_id, role) SELECT org_id, id, $2, $3 FROM projects WHERE id = $1")
@@ -3135,199 +3197,6 @@ fn covers_every_project_route(mut covered: BTreeSet<(String, String)>) {
   }
 }
 
-/// A database at the migration before the access model, holding a
-/// restricted member, keys limited to projects and a group's project role,
-/// migrates into memberships that give each the access it had.
-#[sqlx::test(migrations = false)]
-async fn restrictions_migrate_into_memberships(pool: PgPool) {
-  ferricheck_server::MIGRATOR.run_to(37, &pool).await.unwrap();
-  let one = |sql: &'static str| sqlx::query_scalar::<_, Uuid>(sql);
-  let org = one("INSERT INTO organizations (slug, name) VALUES ('acme', 'Acme') RETURNING id")
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-  let project = |slug: &'static str| {
-    let pool = &pool;
-    async move {
-      sqlx::query_scalar::<_, Uuid>("INSERT INTO projects (org_id, slug, name) VALUES ($1, $2, $2) RETURNING id")
-        .bind(org)
-        .bind(slug)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-  };
-  let alpha = project("alpha").await;
-  let beta = project("beta").await;
-  let gone = project("gone").await;
-  let person = |email: &'static str, role: &'static str, restricted: bool| {
-    let pool = &pool;
-    async move {
-      let user = sqlx::query_scalar::<_, Uuid>("INSERT INTO users (email, name) VALUES ($1, $1) RETURNING id")
-        .bind(email)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-      sqlx::query("INSERT INTO memberships (org_id, user_id, role, restricted) VALUES ($1, $2, $3, $4)")
-        .bind(org)
-        .bind(user)
-        .bind(role)
-        .bind(restricted)
-        .execute(pool)
-        .await
-        .unwrap();
-      user
-    }
-  };
-  let pat = person("pat@example.com", "member", true).await;
-  let vic = person("vic@example.com", "viewer", false).await;
-  let restrict = |user: Uuid, project: Uuid, role: &'static str| {
-    let pool = &pool;
-    async move {
-      sqlx::query("INSERT INTO member_projects (org_id, user_id, project_id, role) VALUES ($1, $2, $3, $4)")
-        .bind(org)
-        .bind(user)
-        .bind(project)
-        .bind(role)
-        .execute(pool)
-        .await
-        .unwrap();
-    }
-  };
-  restrict(pat, alpha, "admin").await;
-  let key = |name: &'static str, role: &'static str, projects: Option<Vec<Uuid>>| {
-    let pool = &pool;
-    async move {
-      sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, project_ids)
-         VALUES ($1, $2, $2, sha256(convert_to($2, 'UTF8')), $3, $4) RETURNING id",
-      )
-      .bind(org)
-      .bind(name)
-      .bind(role)
-      .bind(projects)
-      .fetch_one(pool)
-      .await
-      .unwrap()
-    }
-  };
-  let limited = key("limited", "member", Some(vec![beta, gone])).await;
-  let everywhere = key("everywhere", "viewer", None).await;
-  sqlx::query("DELETE FROM projects WHERE id = $1")
-    .bind(gone)
-    .execute(&pool)
-    .await
-    .unwrap();
-  for (group, role, project) in [("platform", "admin", None), ("ops", "viewer", Some(beta))] {
-    sqlx::query("INSERT INTO group_roles (org_id, group_name, role, project_id) VALUES ($1, $2, $3, $4)")
-      .bind(org)
-      .bind(group)
-      .bind(role)
-      .bind(project)
-      .execute(&pool)
-      .await
-      .unwrap();
-  }
-  // What signing in through the provider made of the group's project role.
-  let ops = person("ops@example.com", "viewer", true).await;
-  restrict(ops, beta, "viewer").await;
-  sqlx::query(
-    "INSERT INTO sso_identities (org_id, subject, user_id, email, groups) VALUES ($1, 'idp-ops', $2, 'ops@example.com', '{ops}')",
-  )
-  .bind(org)
-  .bind(ops)
-  .execute(&pool)
-  .await
-  .unwrap();
-
-  ferricheck_server::MIGRATOR.run(&pool).await.unwrap();
-
-  let role_of = |user: Uuid| {
-    let pool = &pool;
-    async move {
-      sqlx::query_scalar::<_, String>("SELECT role FROM memberships WHERE org_id = $1 AND user_id = $2")
-        .bind(org)
-        .bind(user)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-  };
-  let reach = |reach: access::Reach| match reach {
-    access::Reach::Every(role) => vec![(Uuid::nil(), role.to_string())],
-    access::Reach::Only { ids, roles, .. } => ids
-      .into_iter()
-      .zip(roles.into_iter().map(|role| role.to_string()))
-      .collect(),
-  };
-  // The restricted member is a guest with the membership it had.
-  assert_eq!(role_of(pat).await, "guest");
-  assert_eq!(
-    reach(access::person_reach(&pool, org, pat, Role::Guest).await.unwrap()),
-    vec![(alpha, "admin".to_owned())]
-  );
-  // An unrestricted viewer views every project, as it did.
-  assert_eq!(role_of(vic).await, "viewer");
-  let mut both = vec![(alpha, "viewer".to_owned()), (beta, "viewer".to_owned())];
-  both.sort();
-  assert_eq!(
-    reach(access::person_reach(&pool, org, vic, Role::Viewer).await.unwrap()),
-    both
-  );
-  // The limited key is a guest key holding its role where it was limited
-  // to, the deleted project dropped; the other key keeps its role.
-  let roles: Vec<(String, String)> = sqlx::query_as("SELECT name, role FROM api_keys WHERE org_id = $1 ORDER BY name")
-    .bind(org)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-  assert_eq!(
-    roles,
-    vec![
-      ("everywhere".to_owned(), "viewer".to_owned()),
-      ("limited".to_owned(), "guest".to_owned())
-    ]
-  );
-  assert_eq!(
-    reach(access::key_reach(&pool, org, limited, Role::Guest).await.unwrap()),
-    vec![(beta, "member".to_owned())]
-  );
-  assert_eq!(
-    reach(access::key_reach(&pool, org, everywhere, Role::Viewer).await.unwrap()).len(),
-    2
-  );
-  // The group's project role is the group's membership, reaching whoever is
-  // in it; the organization-wide mapping stays a mapping.
-  let groups: Vec<(String, String)> = sqlx::query_as("SELECT group_name, role FROM group_roles WHERE org_id = $1")
-    .bind(org)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-  assert_eq!(groups, vec![("platform".to_owned(), "admin".to_owned())]);
-  let membership: (String, String) =
-    sqlx::query_as("SELECT group_name, role FROM project_members WHERE project_id = $1 AND group_name IS NOT NULL")
-      .bind(beta)
-      .fetch_one(&pool)
-      .await
-      .unwrap();
-  assert_eq!(membership, ("ops".to_owned(), "viewer".to_owned()));
-  assert_eq!(role_of(ops).await, "guest");
-  assert_eq!(
-    reach(access::person_reach(&pool, org, ops, Role::Guest).await.unwrap()),
-    vec![(beta, "viewer".to_owned())]
-  );
-  let defaults: Vec<String> = sqlx::query_scalar("SELECT default_access FROM projects WHERE org_id = $1")
-    .bind(org)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-  assert_eq!(
-    defaults,
-    vec!["member", "member"],
-    "every member keeps reaching every project"
-  );
-}
-
 /// The MCP server lists only what a key's scopes let it call.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn mcp_hides_tools_a_key_cannot_call(pool: PgPool) {
@@ -3358,6 +3227,7 @@ async fn mcp_hides_tools_a_key_cannot_call(pool: PgPool) {
       "list_organizations",
       "open_incident",
       "resolve_incident",
+      "start_incident_agent",
       "update_incident",
       "write_postmortem"
     ]
@@ -4006,11 +3876,7 @@ async fn sso_signs_in_through_the_organizations_provider_and_refuses_forgeries(p
   let app = TestApp::with(pool, |config| config.dns_resolver = Some(resolver.to_string()));
   let issuer = issuer::Issuer::start(CALLBACK).await;
   let (owner, org) = app.signup("owner@acme.example", "Acme").await;
-  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
-    .bind(&org)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &org, "team").await;
   let base = format!("/api/v1/orgs/{org}");
 
   // Prove the domain over DNS.
@@ -4527,11 +4393,7 @@ async fn scim_provisions_members_and_deprovisioning_cuts_them_off(pool: PgPool) 
   tokio::spawn(app.state.hub.clone().run(pool));
   let (owner, org) = app.signup("owner@acme.example", "Acme").await;
   let acme = org_id(&app, &org).await;
-  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE id = $1")
-    .bind(acme)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan(&app.state.db, acme, "team").await;
   let base = format!("/api/v1/orgs/{org}");
   sqlx::query("INSERT INTO org_domains (org_id, domain, token, verified_at) VALUES ($1, 'acme.example', 't', now())")
     .bind(acme)

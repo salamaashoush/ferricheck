@@ -475,9 +475,7 @@ async fn signup(
   let password_hash = hash_blocking(body.password).await?;
 
   let mut tx = state.db.begin().await?;
-  // Static SQL with no user input: serialize first-user check and bootstrap
-  // so concurrent first signups cannot race on invite enforcement or staff grant.
-  sqlx::query("SELECT pg_advisory_xact_lock(hashtext('ferricheck.first_user_signup'))")
+  sqlx::query!("SELECT pg_advisory_xact_lock(hashtext('ferricheck.first_user_signup'))")
     .execute(&mut *tx)
     .await?;
   let first_user = !sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM users) AS "exists!""#)
@@ -492,7 +490,7 @@ async fn signup(
   // user is auto-verified and made staff so the operator is not locked out
   // of initial setup.
   let email_disabled = state.config.email == crate::config::Email::Off && !state.mailer.configured();
-  let self_hosted = !state.config.plans_active() && !state.billing.configured();
+  let self_hosted = state.config.edition.is_self_hosted();
   let bootstrap_first_admin = first_user && email_disabled && self_hosted;
   let verified = invitation.is_some() || bootstrap_first_admin;
   let user_id = sqlx::query_scalar!(
@@ -506,11 +504,12 @@ async fn signup(
   .fetch_one(&mut *tx)
   .await?;
   if bootstrap_first_admin {
-    // Static SQL with no user input
-    sqlx::query("UPDATE users SET email_verified_at = now(), is_staff = true WHERE id = $1")
-      .bind(user_id)
-      .execute(&mut *tx)
-      .await?;
+    sqlx::query!(
+      "UPDATE users SET email_verified_at = now(), is_staff = true WHERE id = $1",
+      user_id
+    )
+    .execute(&mut *tx)
+    .await?;
   }
   if let Some(invitation) = &invitation {
     crate::api::orgs::join(
@@ -717,8 +716,11 @@ pub async fn load_me(state: &AppState, user_id: Uuid, ip: Option<std::net::IpAdd
   .await?
   .ok_or(ApiError::Unauthenticated)?;
   let held = sqlx::query!(
-    r#"SELECT o.id, o.slug, o.name, o.plan, m.role, org_network_admits(o.id, $2::text::inet) AS "admits!"
-       FROM memberships m JOIN organizations o ON o.id = m.org_id
+    r#"SELECT o.id, o.slug, o.name, coalesce(b.plan, 'free') AS "plan!", m.role,
+              org_network_admits(o.id, $2::text::inet) AS "admits!"
+       FROM memberships m
+       JOIN organizations o ON o.id = m.org_id
+       LEFT JOIN organization_billing b ON b.org_id = o.id
        WHERE m.user_id = $1 AND o.deletion_requested_at IS NULL AND m.suspended_at IS NULL ORDER BY o.name"#,
     user_id,
     ip.map(|ip| ip.to_canonical().to_string()),
@@ -1324,7 +1326,9 @@ async fn accept_invitation(
   .await?;
   let org = sqlx::query_as!(
     OrgSummary,
-    r#"SELECT o.id, o.slug, o.name, o.plan, m.role FROM organizations o
+    r#"SELECT o.id, o.slug, o.name, coalesce(b.plan, 'free') AS "plan!", m.role
+       FROM organizations o
+       LEFT JOIN organization_billing b ON b.org_id = o.id
        JOIN memberships m ON m.org_id = o.id AND m.user_id = $2 WHERE o.id = $1"#,
     invitation.org_id,
     user_id,

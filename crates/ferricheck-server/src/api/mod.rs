@@ -6,13 +6,11 @@ pub mod agent_runs;
 pub mod agents;
 pub mod ai_provider;
 pub mod alert_routes;
-pub mod anthropic_key;
 pub mod audit;
 pub mod audit_destinations;
 pub mod auth;
 pub mod authorize;
 pub mod batches;
-pub mod billing;
 pub mod blobs;
 pub mod bot_auth;
 pub mod browser_files;
@@ -158,7 +156,7 @@ const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 /// Every documented route.
 #[must_use]
 pub fn openapi_router() -> OpenApiRouter<AppState> {
-  request_router(cfg!(feature = "cloud")).merge(socket_router())
+  request_router(crate::cloud::api::router()).merge(socket_router())
 }
 
 /// The documented routes that stay open as long as their client: live
@@ -169,8 +167,8 @@ fn socket_router() -> OpenApiRouter<AppState> {
 
 /// The documented routes that answer a request and are done, as opposed to
 /// the sockets that stay open.
-fn request_router(include_billing: bool) -> OpenApiRouter<AppState> {
-  let router = OpenApiRouter::with_openapi(ApiDoc::openapi())
+fn request_router(cloud_routes: OpenApiRouter<AppState>) -> OpenApiRouter<AppState> {
+  OpenApiRouter::with_openapi(ApiDoc::openapi())
     .merge(meta::router())
     .merge(auth::router())
     .merge(mfa::router())
@@ -225,7 +223,6 @@ fn request_router(include_billing: bool) -> OpenApiRouter<AppState> {
     .merge(metrics::router())
     .merge(observability::router())
     .merge(ai_provider::router())
-    .merge(anthropic_key::router())
     .merge(keys::router())
     .merge(roles::router())
     .merge(network::router())
@@ -239,16 +236,8 @@ fn request_router(include_billing: bool) -> OpenApiRouter<AppState> {
     .merge(audit::router())
     .merge(audit_destinations::router())
     .merge(data::router())
-    .merge(admin::router());
-  #[cfg(feature = "cloud")]
-  let router = if include_billing {
-    router.merge(billing::router())
-  } else {
-    router
-  };
-  #[cfg(not(feature = "cloud"))]
-  let _ = include_billing;
-  router
+    .merge(admin::router())
+    .merge(cloud_routes)
 }
 
 /// The `OpenAPI` document, for `ferricheck-server openapi` and the web client's types.
@@ -272,8 +261,7 @@ pub(crate) const UNTRUSTED_CONTENT: &str =
 
 pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   let https = state.config.public_url.scheme() == "https";
-  let include_billing = cfg!(feature = "cloud") && (state.config.plans_active() || state.billing.configured());
-  let (api, mut doc) = request_router(include_billing).split_for_parts();
+  let (api, mut doc) = request_router(state.billing.router()).split_for_parts();
   let (sockets, socket_doc) = socket_router().split_for_parts();
   doc.merge(socket_doc);
   finish(&mut doc);
@@ -376,13 +364,13 @@ pub fn router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
 /// processes holding sessions, with liveness and readiness. The handlers
 /// are the API's own, so a request is authenticated and held to the
 /// session's lifetime exactly as the API would.
-pub fn gateway_router(state: AppState) -> Router {
+pub fn gateway_router(state: AppState, metrics: Option<PrometheusHandle>) -> Router {
   let https = state.config.public_url.scheme() == "https";
   let (sockets, _) = socket_router().split_for_parts();
   let app = Router::new()
     .merge(sockets)
     .merge(sessions::streams())
-    .merge(health::router(&state.config, None))
+    .merge(health::router(&state.config, metrics))
     .route_layer(axum::middleware::from_fn(health::observe))
     .with_state(state);
   secured(layered(app), https)

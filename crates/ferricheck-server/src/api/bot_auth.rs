@@ -10,7 +10,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::get;
 use chrono::{DateTime, Utc};
 use ferricheck_core::bot_auth::{
   BotAuthSignerConfig, PublicJwk, SIGNATURE_ALG_ED25519, SigningKeyState, decode_seed, extract_authority,
@@ -41,7 +41,7 @@ pub const MAX_GRACE_PERIOD_HOURS: i64 = 720;
 
 /// Envelope encryption purpose binding persisted Web Bot Auth Ed25519 seeds
 /// under the organization's data key (`state.keys`).
-const SIGNING_KEY_PURPOSE: Purpose = Purpose::IssuerKey;
+const SIGNING_KEY_PURPOSE: Purpose = Purpose::ProjectSigningKey;
 
 /// Documented project Web Bot Auth management routes under
 /// `/api/v1/orgs/{org}/projects/{project}/bot-auth/...`, ready to merge into
@@ -52,16 +52,6 @@ pub fn router() -> OpenApiRouter<AppState> {
     .routes(routes!(list_bot_auth_keys))
     .routes(routes!(rotate_bot_auth_key))
     .routes(routes!(revoke_bot_auth_key))
-}
-
-/// Authenticated project-scoped Web Bot Auth routes (`/bot-auth/keys`,
-/// `/bot-auth/keys/rotate`, `/bot-auth/keys/{key_id}/revoke`) for nesting
-/// under `/api/v1/orgs/{org}/projects/{project}`.
-pub fn project_router() -> Router<AppState> {
-  Router::new()
-    .route("/bot-auth/keys", get(list_bot_auth_keys))
-    .route("/bot-auth/keys/rotate", post(rotate_bot_auth_key))
-    .route("/bot-auth/keys/{key_id}/revoke", post(revoke_bot_auth_key))
 }
 
 /// Unauthenticated public RFC 9421 key directory route:
@@ -854,10 +844,6 @@ mod tests {
       .merge(api_router)
       .merge(public_router())
       .with_state(state.clone());
-    let nested_app = Router::new()
-      .nest("/api/v1/orgs/{org}/projects/{project}", project_router())
-      .merge(public_router())
-      .with_state(state.clone());
 
     let org_id = Uuid::now_v7();
     sqlx::query("INSERT INTO organizations (id, slug, name) VALUES ($1, 'acme', 'Acme')")
@@ -930,8 +916,8 @@ mod tests {
       "https://monitor.ferricheck.example/orgs/acme/projects/web/.well-known/http-message-signatures-directory"
     );
 
-    // 2. Rotate again via nested `project_router()` with gracePeriodHours=48 -> key1 becomes retiring, key2 active.
-    let resp = nested_app
+    // 2. Rotate again with gracePeriodHours=48 -> key1 becomes retiring, key2 active.
+    let resp = app
       .clone()
       .oneshot(
         Request::post("/api/v1/orgs/acme/projects/web/bot-auth/keys/rotate")
@@ -949,7 +935,7 @@ mod tests {
     assert_ne!(key1.key_id, key2.key_id);
 
     // 3. List keys -> returns both keys with no private key fields.
-    let resp = nested_app
+    let resp = app
       .clone()
       .oneshot(
         Request::get("/api/v1/orgs/acme/projects/web/bot-auth/keys")
@@ -988,8 +974,8 @@ mod tests {
     assert_eq!(doc.keys.len(), 2);
     assert_eq!(verified.key_id, key2.key_id);
 
-    // 5. Revoke key1 via nested `project_router()` -> immediately excluded from public directory.
-    let resp = nested_app
+    // 5. Revoke key1 -> immediately excluded from public directory.
+    let resp = app
       .clone()
       .oneshot(
         Request::post(format!(

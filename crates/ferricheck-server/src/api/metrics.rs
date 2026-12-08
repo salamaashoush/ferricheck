@@ -408,27 +408,27 @@ async fn org_metrics(State(state): State<AppState>, access: OrgAccess) -> ApiRes
     return Ok((StatusCode::OK, [(header::CONTENT_TYPE, PROMETHEUS_CONTENT_TYPE)], body).into_response());
   }
 
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let check_rows: Vec<CheckStateRow> = sqlx::query_as(
-    "SELECT c.id AS check_id,
-            p.slug AS project,
-            c.name AS check_name,
-            c.kind,
-            COALESCE(l.slug, s.location_id::text) AS location,
-            s.status,
-            s.last_duration_ms
-     FROM check_state s
-     JOIN checks c ON c.id = s.check_id
-     JOIN projects p ON p.id = c.project_id
-     LEFT JOIN locations l ON l.id = s.location_id
-     WHERE c.org_id = $1
-       AND c.enabled
-       AND p.deleted_at IS NULL
-       AND ($2::uuid[] IS NULL OR p.id = ANY($2))
-     ORDER BY p.slug, c.name, c.id, location",
+  let check_rows = sqlx::query_as!(
+    CheckStateRow,
+    r#"SELECT c.id AS check_id,
+              p.slug AS project,
+              c.name AS check_name,
+              c.kind,
+              COALESCE(l.slug, s.location_id::text) AS "location!",
+              s.status,
+              s.last_duration_ms
+       FROM check_state s
+       JOIN checks c ON c.id = s.check_id
+       JOIN projects p ON p.id = c.project_id
+       LEFT JOIN locations l ON l.id = s.location_id
+       WHERE c.org_id = $1
+         AND c.enabled
+         AND p.deleted_at IS NULL
+         AND ($2::uuid[] IS NULL OR p.id = ANY($2))
+       ORDER BY p.slug, c.name, c.id, 5"#,
+    access.org_id,
+    reachable,
   )
-  .bind(access.org_id)
-  .bind(reachable)
   .fetch_all(&state.db)
   .await?;
 
@@ -445,8 +445,8 @@ async fn org_metrics(State(state): State<AppState>, access: OrgAccess) -> ApiRes
     })
     .collect();
 
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let slo_rows: Vec<OrgSloRow> = sqlx::query_as(
+  let slo_rows = sqlx::query_as!(
+    OrgSloRow,
     "SELECT s.id, s.org_id, s.project_id, p.slug AS project_slug, s.name, s.description,
             s.check_ids, s.sli_kind, s.latency_threshold_ms, s.target_pct, s.window_days,
             s.burn_rate_rules, s.min_runs_for_alert, s.enabled, s.created_at, s.updated_at
@@ -457,9 +457,9 @@ async fn org_metrics(State(state): State<AppState>, access: OrgAccess) -> ApiRes
        AND p.deleted_at IS NULL
        AND ($2::uuid[] IS NULL OR p.id = ANY($2))
      ORDER BY p.slug, s.name, s.id",
+    access.org_id,
+    reachable,
   )
-  .bind(access.org_id)
-  .bind(reachable)
   .fetch_all(&state.db)
   .await?;
 

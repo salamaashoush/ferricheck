@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id\n         FROM checks c\n         JOIN projects p ON p.id = c.project_id\n         WHERE c.project_id = $1\n           AND p.deleted_at IS NULL\n         ORDER BY c.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "788b279deec65165743ce1a17950f1f5ad0b9f04b4d319de8ef532f6727bf030"
+}

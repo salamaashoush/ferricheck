@@ -95,7 +95,9 @@ fn webhook_url(state: &AppState, given: &str) -> ApiResult<(String, String)> {
   if !matches!(url.scheme(), "https" | "http") {
     return Err(ApiError::invalid("webhookUrl", "the URL starts with https://"));
   }
-  crate::egress::check_url(url.as_str(), state.config.allow_private_egress)
+  state
+    .egress
+    .check_url(url.as_str())
     .map_err(|message| ApiError::invalid("webhookUrl", message))?;
   let label = url[url::Position::BeforeHost..url::Position::AfterPath].to_owned();
   Ok((url.to_string(), label))

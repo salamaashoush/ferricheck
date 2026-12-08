@@ -138,11 +138,7 @@ async fn world(pool: PgPool) -> World {
   });
   let (cookie, slug) = app.signup("salama@example.com", "Acme").await;
   // Free pages by email and push only; texts and calls start with Pro.
-  sqlx::query("UPDATE organizations SET assigned_plan = 'pro' WHERE slug = $1")
-    .bind(&slug)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &slug, "pro").await;
   World {
     app,
     twilio,

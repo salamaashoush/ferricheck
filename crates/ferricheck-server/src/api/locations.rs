@@ -505,16 +505,16 @@ async fn load_runner_capabilities(
   if location_ids.is_empty() {
     return Ok(rustc_hash::FxHashMap::default());
   }
-  // Static SQL with bound parameters; kept as runtime query so SQLX_OFFLINE builds stay green until `just prepare`.
-  let cap_rows = sqlx::query_as::<_, OnlineRunnerCapsRow>(
+  let cap_rows = sqlx::query_as!(
+    OnlineRunnerCapsRow,
     "SELECT r.location_id, r.browsers, r.capabilities, r.ferridriver_version
      FROM runners r
      WHERE r.location_id = ANY($1)
        AND r.revoked_at IS NULL
        AND r.last_seen_at > now() - interval '2 minutes'
        AND r.goodbye_at IS NULL",
+    location_ids,
   )
-  .bind(location_ids)
   .fetch_all(db)
   .await?;
   Ok(collect_runner_capabilities(&cap_rows))

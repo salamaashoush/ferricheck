@@ -4,7 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 use ferricheck_core::Role;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{Postgres, Row as _, Transaction};
+use sqlx::{Postgres, Transaction};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
@@ -434,28 +434,26 @@ async fn lock_rotatable_key(
   id: Uuid,
   now: DateTime<Utc>,
 ) -> ApiResult<RotatableKey> {
-  // Static parameterized runtime queries so `SQLX_OFFLINE=true` stays valid
-  // immediately without regenerating `.sqlx/`.
-  let row = sqlx::query(
+  let row = sqlx::query!(
     "SELECT name, role, custom_role_id, scopes, created_by, created_at, expires_at, revoked_at
      FROM api_keys
      WHERE id = $1 AND org_id = $2 AND oidc_claims IS NULL AND agent_run_id IS NULL
      FOR UPDATE",
+    id,
+    access.org_id,
   )
-  .bind(id)
-  .bind(access.org_id)
   .fetch_optional(&mut **tx)
   .await?
   .ok_or(ApiError::NotFound("API key"))?;
 
-  let name: String = row.try_get("name")?;
-  let role_raw: String = row.try_get("role")?;
-  let custom_role_id: Option<Uuid> = row.try_get("custom_role_id")?;
-  let scopes: Option<Vec<String>> = row.try_get("scopes")?;
-  let created_by: Option<Uuid> = row.try_get("created_by")?;
-  let created_at: DateTime<Utc> = row.try_get("created_at")?;
-  let expires_at: Option<DateTime<Utc>> = row.try_get("expires_at")?;
-  let revoked_at: Option<DateTime<Utc>> = row.try_get("revoked_at")?;
+  let name = row.name;
+  let role_raw = row.role;
+  let custom_role_id = row.custom_role_id;
+  let scopes = row.scopes;
+  let created_by = row.created_by;
+  let created_at = row.created_at;
+  let expires_at = row.expires_at;
+  let revoked_at = row.revoked_at;
 
   if revoked_at.is_some() {
     return Err(ApiError::Conflict("API key is already revoked".to_owned()));
@@ -482,29 +480,26 @@ async fn lock_rotatable_key(
     None => None,
   };
 
-  let membership_rows = sqlx::query(
+  let membership_rows = sqlx::query!(
     "SELECT pm.project_id, pm.role, pm.custom_role_id
      FROM project_members pm
      JOIN projects p ON p.id = pm.project_id
      WHERE pm.org_id = $1 AND pm.key_id = $2 AND p.deleted_at IS NULL
      ORDER BY pm.project_id",
+    access.org_id,
+    id,
   )
-  .bind(access.org_id)
-  .bind(id)
   .fetch_all(&mut **tx)
   .await?;
   let mut memberships: Vec<(Uuid, String, Option<Uuid>)> = Vec::with_capacity(membership_rows.len());
   let mut grants: Vec<ProjectGrant> = Vec::with_capacity(membership_rows.len());
   for mrow in membership_rows {
-    let project_id: Uuid = mrow.try_get("project_id")?;
-    let project_role_raw: String = mrow.try_get("role")?;
-    let project_custom: Option<Uuid> = mrow.try_get("custom_role_id")?;
-    let project_role = project_role_raw.parse()?;
-    memberships.push((project_id, project_role_raw, project_custom));
+    let project_role = mrow.role.parse()?;
+    memberships.push((mrow.project_id, mrow.role, mrow.custom_role_id));
     grants.push(ProjectGrant {
-      project_id,
+      project_id: mrow.project_id,
       role: project_role,
-      custom_role_id: project_custom,
+      custom_role_id: mrow.custom_role_id,
     });
   }
 
@@ -562,21 +557,20 @@ async fn rotate(
   let prefix: String = token.chars().take(10).collect();
   let created_by = old.created_by.or_else(|| access.actor.user_id());
 
-  // Static parameterized runtime queries so `SQLX_OFFLINE=true` stays valid.
-  let new_id: Uuid = sqlx::query_scalar(
+  let new_id = sqlx::query_scalar!(
     "INSERT INTO api_keys (org_id, name, prefix, token_hash, role, custom_role_id, created_by, expires_at, scopes)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING id",
+    access.org_id,
+    &old.name,
+    &prefix,
+    hash_token(&token),
+    old.role.as_str(),
+    old.custom_role_id,
+    created_by,
+    new_expires_at,
+    old.scopes.as_deref(),
   )
-  .bind(access.org_id)
-  .bind(&old.name)
-  .bind(&prefix)
-  .bind(hash_token(&token))
-  .bind(old.role.as_str())
-  .bind(old.custom_role_id)
-  .bind(created_by)
-  .bind(new_expires_at)
-  .bind(old.scopes.as_deref())
   .fetch_one(&mut *tx)
   .await?;
 
@@ -584,7 +578,7 @@ async fn rotate(
     crate::api::projects::grant(&mut tx, access.org_id, Principal::Key(new_id), *grant).await?;
   }
 
-  let previous_key_expires_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+  let previous_key_expires_at = sqlx::query_scalar!(
     "UPDATE api_keys
      SET expires_at = LEAST(
        COALESCE(expires_at, now() + make_interval(hours => $2)),
@@ -592,9 +586,9 @@ async fn rotate(
      )
      WHERE id = $1
      RETURNING expires_at",
+    id,
+    grace_hours_i32,
   )
-  .bind(id)
-  .bind(grace_hours_i32)
   .fetch_one(&mut *tx)
   .await?;
   let previous_key_expires_at =

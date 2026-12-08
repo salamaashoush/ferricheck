@@ -370,7 +370,9 @@ pub async fn resolve(state: &AppState, id: &str) -> Result<Client, String> {
   if let Some(client) = cached(&state.db, id).await.map_err(|error| error.to_string())? {
     return Ok(client);
   }
-  crate::egress::check_url(url.as_str(), state.config.allow_private_egress)
+  state
+    .egress
+    .check_url(url.as_str())
     .map_err(|_| "the application's metadata document is at a private address".to_owned())?;
   let (checked, lifetime) = fetch(&state.egress, id, &url).await?;
   store(&state.db, id, &checked, lifetime)

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO org_ai_config (\n       org_id, provider, auth_mode, model, agent_model, triage_model,\n       base_url, aws_region, credentials_encrypted, credential_hint, updated_at\n     )\n     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())\n     ON CONFLICT (org_id) DO UPDATE SET\n       provider = EXCLUDED.provider,\n       auth_mode = EXCLUDED.auth_mode,\n       model = EXCLUDED.model,\n       agent_model = EXCLUDED.agent_model,\n       triage_model = EXCLUDED.triage_model,\n       base_url = EXCLUDED.base_url,\n       aws_region = EXCLUDED.aws_region,\n       credentials_encrypted = EXCLUDED.credentials_encrypted,\n       credential_hint = EXCLUDED.credential_hint,\n       updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d899a6b4038c255791063f1dd7a30eddce879a79ee7c7474db680d9b81a0dafc"
+}

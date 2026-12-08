@@ -15,17 +15,15 @@
 //! every partition still goes whole at the server's retention
 //! (`maintenance::drop_expired_partitions`).
 //!
-//! Runs recorded before this release wrote no rollup of their unjudged runs
-//! or Web Vitals and marked no change of status: [`backfill_step`] fills
-//! both, and nothing is compacted until it has.
+//! Every partition still goes whole at the server's retention
+//! (`maintenance::drop_expired_partitions`).
 
 use std::time::{Duration as Elapsed, Instant};
 
-use chrono::{DateTime, Datelike, Duration, DurationRound, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveTime, TimeZone, Utc};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::plans::Plan;
 use crate::state::AppState;
 
 const WEEK: Duration = Duration::days(7);
@@ -229,240 +227,13 @@ pub async fn ensure_partitions(state: &AppState) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// Whether every run recorded before this release has its rollups and its
-/// changes of status: until then readers count the runs themselves and
-/// nothing is compacted.
-pub async fn backfilled<'e, E>(db: E) -> sqlx::Result<bool>
-where
-  E: sqlx::Executor<'e, Database = Postgres>,
-{
-  Ok(
-    sqlx::query_scalar!(r#"SELECT completed_at IS NOT NULL AS "done!" FROM run_history"#)
-      .fetch_optional(db)
-      .await?
-      .unwrap_or(true),
-  )
-}
-
-/// What one call of [`backfill_step`] found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Backfill {
-  /// Every check is done.
-  Done,
-  /// The hours before this release can still take runs.
-  Waiting,
-  /// Another replica holds it.
-  Busy,
-  /// A week of one check was done; there is more.
-  More,
-}
-
-/// The last run of a location, which the next week's first is compared with.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-struct Seed {
-  location: Uuid,
-  run: Uuid,
-  status: String,
-}
-
-/// Backfills one week of one check's runs from before this release, under
-/// a lock on `run_history` that one replica at a time holds: the rollups
-/// its hours lack, and the runs either side of each change of status at a
-/// location. Each call commits where the next starts, so an interrupted
-/// backfill resumes there.
-pub async fn backfill_step(state: &AppState) -> anyhow::Result<Backfill> {
-  let mut tx = state.db.begin().await?;
-  crate::allow_long(&mut *tx, "10min").await?;
-  let Some(row) = sqlx::query!(
-    "SELECT legacy_before, backfill_check, backfill_from, backfill_seed, completed_at FROM run_history
-     FOR UPDATE SKIP LOCKED"
-  )
-  .fetch_optional(&mut *tx)
-  .await?
-  else {
-    return Ok(Backfill::Busy);
-  };
-  if row.completed_at.is_some() {
-    return Ok(Backfill::Done);
-  }
-  // A run is recorded within minutes of starting; a day on, its hour is closed.
-  if Utc::now() < row.legacy_before + Duration::days(1) {
-    return Ok(Backfill::Waiting);
-  }
-  let legacy_before = row.legacy_before;
-  let (check, from, seed) = match (row.backfill_check, row.backfill_from) {
-    (Some(check), Some(from)) if from < legacy_before => {
-      let seed: Vec<Seed> = serde_json::from_value(row.backfill_seed).unwrap_or_default();
-      (check, from, seed)
-    },
-    _ => {
-      let next = sqlx::query!(
-        r#"SELECT c.id, (SELECT r.id FROM runs r WHERE r.check_id = c.id ORDER BY r.id LIMIT 1) AS "first?"
-           FROM checks c WHERE c.id > $1 ORDER BY c.id LIMIT 1"#,
-        row.backfill_check.unwrap_or_else(Uuid::nil),
-      )
-      .fetch_optional(&mut *tx)
-      .await?;
-      let Some(next) = next else {
-        sqlx::query!("UPDATE run_history SET completed_at = now()")
-          .execute(&mut *tx)
-          .await?;
-        tx.commit().await?;
-        tracing::info!("run history backfilled");
-        return Ok(Backfill::Done);
-      };
-      let from = next
-        .first
-        .map_or(legacy_before, |first| hour(uuid_time(first)) - Duration::days(1));
-      (next.id, from, Vec::new())
-    },
-  };
-  let to = (from + WEEK).min(legacy_before);
-  let seed = if from < to {
-    sqlx::query_scalar!(
-      r#"SELECT complete_run_rollups($1, $2, $3) AS "completed!""#,
-      check,
-      from,
-      to
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    mark_changes(&mut tx, check, from, to, seed).await?
-  } else {
-    seed
-  };
-  sqlx::query!(
-    "UPDATE run_history SET backfill_check = $1, backfill_from = $2, backfill_seed = $3",
-    check,
-    to,
-    serde_json::to_value(&seed)?,
-  )
-  .execute(&mut *tx)
-  .await?;
-  tx.commit().await?;
-  Ok(Backfill::More)
-}
-
-fn hour(at: DateTime<Utc>) -> DateTime<Utc> {
-  at.duration_trunc(Duration::hours(1)).unwrap_or(at)
-}
-
-/// Keeps each run of `check` recorded in [from, to) whose status differs
-/// from the run before it at its location, and that run before it. A
-/// platform error says nothing of the target, so it takes no part.
-async fn mark_changes(
-  tx: &mut Transaction<'_, Postgres>,
-  check: Uuid,
-  from: DateTime<Utc>,
-  to: DateTime<Utc>,
-  seed: Vec<Seed>,
-) -> sqlx::Result<Vec<Seed>> {
-  let (locations, runs, statuses): (Vec<Uuid>, Vec<Uuid>, Vec<String>) = seed
-    .into_iter()
-    .map(|seed| (seed.location, seed.run, seed.status))
-    .fold(
-      (Vec::new(), Vec::new(), Vec::new()),
-      |(mut l, mut r, mut s), (a, b, c)| {
-        l.push(a);
-        r.push(b);
-        s.push(c);
-        (l, r, s)
-      },
-    );
-  let last = sqlx::query!(
-    r#"WITH ordered AS (
-         SELECT id, location_id, status FROM runs
-         WHERE check_id = $1 AND id >= $2 AND id < $3 AND location_id IS NOT NULL
-           AND error_cause IS DISTINCT FROM 'platform'
-         UNION ALL
-         SELECT s.run, s.location, s.status FROM unnest($4::uuid[], $5::uuid[], $6::text[]) AS s(location, run, status)
-       ),
-       compared AS (
-         SELECT id, status, lag(id) OVER w AS before_id, lag(status) OVER w AS before_status
-         FROM ordered WINDOW w AS (PARTITION BY location_id ORDER BY id)
-       ),
-       changed AS (
-         SELECT id FROM compared WHERE before_status <> status
-         UNION SELECT before_id FROM compared WHERE before_status <> status
-       ),
-       marked AS (
-         UPDATE runs SET keep = true WHERE check_id = $1 AND id IN (SELECT id FROM changed) AND NOT keep RETURNING id
-       )
-       SELECT DISTINCT ON (location_id) location_id AS "location!", id AS "id!", status AS "status!"
-       FROM ordered ORDER BY location_id, id DESC"#,
-    check,
-    uuid_floor(from),
-    uuid_floor(to),
-    &locations,
-    &runs,
-    &statuses,
-  )
-  .fetch_all(&mut **tx)
-  .await?;
-  Ok(
-    last
-      .into_iter()
-      .map(|row| Seed {
-        location: row.location,
-        run: row.id,
-        status: row.status,
-      })
-      .collect(),
-  )
-}
-
-/// Backfills a week of one check at a time until done, in every replica:
-/// whichever holds `run_history` works, the others skip it.
-pub async fn run_backfill(state: AppState) {
-  let mut tick = tokio::time::interval(Elapsed::from_secs(60));
-  tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-  loop {
-    tokio::select! {
-      biased;
-      () = state.shutdown.cancelled() => return,
-      _ = tick.tick() => {},
-    }
-    loop {
-      if state.shutdown.is_cancelled() {
-        return;
-      }
-      match backfill_step(&state).await {
-        Ok(Backfill::More) => {},
-        Ok(_) => break,
-        Err(error) => {
-          tracing::error!(error = %format!("{error:#}"), "backfilling run history failed");
-          break;
-        },
-      }
-    }
-  }
-}
-
 /// How long the organization of `o` keeps its run history, in SQL: its
-/// plan's retention, its own shorter choice, and never past the server's.
-/// The plans' retentions come as arrays, since the catalogue is code.
-#[must_use]
-pub fn retentions() -> (Vec<String>, Vec<i32>) {
-  Plan::ALL
-    .iter()
-    .map(|plan| {
-      (
-        plan.as_str().to_owned(),
-        i32::try_from(plan.limits().retention_days).unwrap_or(i32::MAX),
-      )
-    })
-    .unzip()
-}
-
-/// Like [`retentions`], honoring self-hosted unrestricted limits when
-/// commercial plans are disabled.
+/// plan's retention (or server retention when self-hosted), its own shorter
+/// choice, and never past the server's. The plans' retentions come as arrays,
+/// since the catalogue is code.
 #[must_use]
 pub fn retentions_for(state: &AppState) -> (Vec<String>, Vec<i32>) {
-  if state.config.plans_active() {
-    return retentions();
-  }
-  let server = i32::try_from(state.config.retention_days).unwrap_or(i32::MAX);
-  Plan::ALL.iter().map(|plan| (plan.as_str().to_owned(), server)).unzip()
+  state.quotas.plan_retentions()
 }
 
 /// A compaction as it stands.
@@ -487,7 +258,7 @@ pub async fn compact(state: &AppState, budget: Elapsed) -> anyhow::Result<()> {
   let deadline = Instant::now() + budget;
   let detail = state.config.detail_days();
   let keeping_all = detail >= state.config.retention_days;
-  let swapping = !keeping_all && backfilled(&state.db).await?;
+  let swapping = !keeping_all;
   if keeping_all {
     let unswapped = sqlx::query!("DELETE FROM run_compactions WHERE swapped_at IS NULL RETURNING target, sources")
       .fetch_all(&state.db)
@@ -857,7 +628,8 @@ enum Batch {
 /// `$5` the server's retention and `$6` the detail term.
 const KEPT_RUNS: &str = "(r.keep OR r.status IN ('failed', 'error') OR r.flaky)
   AND (r.keep OR r.flaky OR r.status = 'failed' OR r.error_cause IS DISTINCT FROM 'platform')
-  AND least(coalesce((SELECT p.days FROM unnest($3::text[], $4::int[]) AS p(plan, days) WHERE p.plan = o.plan),
+  AND least(coalesce((SELECT p.days FROM unnest($3::text[], $4::int[]) AS p(plan, days)
+                      WHERE p.plan = coalesce((SELECT b.plan FROM organization_billing b WHERE b.org_id = o.id), 'free')),
                      (SELECT p.days FROM unnest($3::text[], $4::int[]) AS p(plan, days) WHERE p.plan = 'free')),
             coalesce(o.run_retention_days, 2147483647), $5) > $6";
 
@@ -961,11 +733,9 @@ async fn retention_fingerprint<'e, E>(executor: E) -> sqlx::Result<String>
 where
   E: sqlx::Executor<'e, Database = Postgres>,
 {
-  // Static SQL with no user input: hashes each organization's retention inputs
-  // so `swap_in` detects any policy change between pre-lock catchup and lock.
-  sqlx::query_scalar(
-    "SELECT md5(coalesce(string_agg(id::text || ':' || plan || ':' || coalesce(run_retention_days::text, ''), ',' ORDER BY id), ''))
-     FROM organizations",
+  sqlx::query_scalar!(
+    r#"SELECT md5(coalesce(string_agg(o.id::text || ':' || coalesce(b.plan, 'free') || ':' || coalesce(o.run_retention_days::text, ''), ',' ORDER BY o.id), '')) AS "fingerprint!"
+       FROM organizations o LEFT JOIN organization_billing b ON b.org_id = o.id"#,
   )
   .fetch_one(executor)
   .await

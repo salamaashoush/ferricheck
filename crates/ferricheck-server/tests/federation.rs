@@ -787,11 +787,7 @@ async fn checks_and_tests_cannot_target_an_environment_the_policy_withholds(pool
 async fn a_policy_granting_more_than_the_caller_holds_is_not_theirs_to_change(pool: PgPool) {
   let place = place(pool).await;
   let app = &place.app;
-  sqlx::query("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1")
-    .bind(&place.slug)
-    .execute(&app.state.db)
-    .await
-    .unwrap();
+  common::assign_plan_by_slug(&app.state.db, &place.slug, "enterprise").await;
   let body = json!({ "name": "deploy", "scopes": ["checks:write", "runs:trigger"],
                      "conditions": [{ "claim": "sub", "match": "glob", "value": "repo:acme/web:*" }] });
   let made = place.policy(body.clone()).await;

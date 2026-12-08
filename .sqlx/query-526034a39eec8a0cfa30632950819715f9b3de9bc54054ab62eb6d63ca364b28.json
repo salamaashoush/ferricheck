@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT spend_limit_cents FROM organization_billing WHERE org_id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "spend_limit_cents",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "organization_billing",
+            "name": "spend_limit_cents"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "526034a39eec8a0cfa30632950819715f9b3de9bc54054ab62eb6d63ca364b28"
+}

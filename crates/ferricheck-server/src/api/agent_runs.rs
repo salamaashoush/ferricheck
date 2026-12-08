@@ -555,7 +555,7 @@ async fn start(
     validate_tunnel(&state, &access, tunnel).await?;
   }
   let session_options = validate_session_options(&state, &input).await?;
-  crate::billing::agent::credit(&state, access.org_id).await?;
+  state.billing.agent_credit(&state, access.org_id).await?;
   let app = state
     .routes()
     .ok_or_else(|| ApiError::NotConfigured("this server runs no agent".to_owned()))?;
@@ -604,13 +604,13 @@ async fn validate_tunnel(state: &AppState, access: &ProjectAccess, tunnel: Uuid)
   if !usable {
     return Err(ApiError::invalid("tunnelId", "the project has no such tunnel"));
   }
-  // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
-  let ephemeral: Option<bool> =
-    sqlx::query_scalar("SELECT ephemeral FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL")
-      .bind(tunnel)
-      .bind(access.project_id)
-      .fetch_optional(&state.db)
-      .await?;
+  let ephemeral = sqlx::query_scalar!(
+    "SELECT ephemeral FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL",
+    tunnel,
+    access.project_id,
+  )
+  .fetch_optional(&state.db)
+  .await?;
   match ephemeral {
     None => Err(ApiError::invalid("tunnelId", "the project has no such tunnel")),
     Some(true) => Err(ApiError::invalid(
@@ -989,7 +989,7 @@ async fn start_incident(
       "the agent is working this incident already".to_owned(),
     ));
   }
-  crate::billing::agent::credit(&state, access.org_id).await?;
+  state.billing.agent_credit(&state, access.org_id).await?;
   let (tunnel_id, session_options) = match row.check_id {
     Some(check_id) => agent::check_session_defaults(&state.db, check_id).await?,
     None => (None, AgentSessionOptions::default()),

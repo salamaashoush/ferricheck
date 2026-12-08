@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 use crate::api::checks::{EnvOverride, TRIAL_ENV};
 use crate::api::types::required;
+use crate::cloud::Allowance;
 use crate::config::{MAX_CLAIM_WAIT, OFFER_TIMEOUT, QUEUE_AGING, RUNNER_LEASE, RUNNER_SESSION_TTL};
 use crate::crypto::{hash_token, new_token};
 use crate::engine::locations::{connected, unsupported};
@@ -38,7 +39,6 @@ use crate::error::{ApiError, ApiResult};
 use crate::events::EventKind;
 use crate::events::{publish, wake_location};
 use crate::extract::{Json, Path, Reported};
-use crate::plans::{Allowance, Plan};
 use crate::state::AppState;
 use crate::storage::{Storage, valid_artifact_name};
 
@@ -665,9 +665,8 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
     .wlandr
     .as_deref()
     .is_some_and(|version| !version.trim().is_empty());
-  // Static SQL with bound parameters only; kept as runtime query so SQLX_OFFLINE stays green until `just prepare`.
-  let rows = sqlx::query_scalar::<_, serde_json::Value>(
-    r"WITH held AS (SELECT * FROM held_at($1)),
+  let rows = sqlx::query_scalar!(
+    r#"WITH held AS (SELECT * FROM held_at($1)),
        candidates AS (
          SELECT c.* FROM claim_candidates_kept($1, $2, $4, $9, $10, $11, $12, $6, $5, $13, $14) c
          -- A paused location or runner, or a draining one, is offered nothing;
@@ -738,27 +737,26 @@ async fn take(state: &AppState, runner: RunnerAuth, capabilities: &Capabilities,
          RETURNING j.id, j.kind, j.resource, j.browser, j.browsers, j.labels, j.isolation, t.n AS token,
                    extract(epoch FROM now() - j.scheduled_at)::float8 AS waited
        )
-       SELECT coalesce(jsonb_agg(taken), '[]') AS taken FROM taken",
+       SELECT coalesce(jsonb_agg(taken), '[]') AS "taken!" FROM taken"#,
+    runner.location,
+    runner.org,
+    runner.runner,
+    &kinds as _,
+    i64::from(room.cpu),
+    i64::from(room.browser.min(room.cpu)),
+    OFFER_TIMEOUT.as_secs_f64(),
+    &hashes,
+    &browsers as _,
+    &capabilities.labels,
+    capabilities.isolation.as_str(),
+    capabilities.slots.browser.total > 0,
+    window,
+    QUEUE_AGING.as_secs_f64(),
+    &caps.plans,
+    &caps.cpu,
+    &caps.browser,
+    wland_capable,
   )
-  .bind(runner.location)
-  .bind(runner.org)
-  .bind(runner.runner)
-  .bind(kinds.as_slice())
-  .bind(i64::from(room.cpu))
-  .bind(i64::from(room.browser.min(room.cpu)))
-  .bind(OFFER_TIMEOUT.as_secs_f64())
-  .bind(&hashes)
-  .bind(browsers.as_slice())
-  .bind(&capabilities.labels)
-  .bind(capabilities.isolation.as_str())
-  .bind(capabilities.slots.browser.total > 0)
-  .bind(window)
-  .bind(QUEUE_AGING.as_secs_f64())
-  .bind(caps.plans.as_slice())
-  .bind(&caps.cpu)
-  .bind(&caps.browser)
-  .bind(wland_capable)
-  .persistent(false)
   .fetch_one(&state.claims)
   .await?;
   handed_out(serde_json::from_value(rows).map_err(anyhow::Error::from)?, &tokens)
@@ -799,30 +797,15 @@ fn handed_out(rows: Vec<TakenRow>, tokens: &[String]) -> ApiResult<Vec<Taken>> {
 
 /// Each plan's caps on shared pools, as `shared_room` takes them.
 struct SharedCaps {
-  plans: Vec<&'static str>,
+  plans: Vec<String>,
   cpu: Vec<i64>,
   browser: Vec<i64>,
 }
 
 impl SharedCaps {
   fn for_state(state: &AppState) -> Self {
-    if state.config.plans_active() {
-      Self {
-        plans: Plan::ALL.iter().map(|plan| plan.as_str()).collect(),
-        cpu: Plan::ALL.iter().map(|plan| plan.limits().max_concurrent_jobs).collect(),
-        browser: Plan::ALL
-          .iter()
-          .map(|plan| plan.limits().max_concurrent_browser_jobs)
-          .collect(),
-      }
-    } else {
-      let limits = crate::plans::unrestricted(state.config.retention_days);
-      Self {
-        plans: Plan::ALL.iter().map(|plan| plan.as_str()).collect(),
-        cpu: vec![limits.max_concurrent_jobs; Plan::ALL.len()],
-        browser: vec![limits.max_concurrent_browser_jobs; Plan::ALL.len()],
-      }
-    }
+    let (plans, cpu, browser) = state.quotas.shared_room_caps();
+    Self { plans, cpu, browser }
   }
 }
 
@@ -1675,8 +1658,8 @@ async fn bot_auth_for_job(
   if origins.is_empty() {
     return Ok(None);
   }
-  // Static SQL with no user input; checked offline until `just prepare` refreshes `.sqlx/`.
-  let row = sqlx::query_as::<_, ActiveSigningKeyRow>(
+  let row = sqlx::query_as!(
+    ActiveSigningKeyRow,
     "SELECT k.key_id, k.private_key_encrypted, o.slug AS org_slug, p.slug AS project_slug
      FROM project_signing_keys k
      JOIN organizations o ON o.id = k.org_id
@@ -1688,9 +1671,9 @@ async fn bot_auth_for_job(
        AND (k.expires_at IS NULL OR k.expires_at > now())
      ORDER BY k.created_at DESC
      LIMIT 1",
+    org_id,
+    project_id,
   )
-  .bind(org_id)
-  .bind(project_id)
   .fetch_optional(&state.db)
   .await?;
 
@@ -2432,14 +2415,13 @@ async fn job_baselines(
   let mut baselines =
     crate::engine::visual::baselines(&mut conn, &tests, &browser, platform, &branch, &default_branch).await?;
   if !baselines.is_empty() {
-    #[derive(sqlx::FromRow)]
     struct VisualMaskRow {
       stable_id: String,
       name: String,
       regions: serde_json::Value,
     }
-    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
-    let mask_rows = sqlx::query_as::<_, VisualMaskRow>(
+    let mask_rows = sqlx::query_as!(
+      VisualMaskRow,
       "SELECT t.stable_id, m.name, m.regions
        FROM visual_masks m
        JOIN tests t ON t.id = m.test_id
@@ -2448,10 +2430,10 @@ async fn job_baselines(
          AND m.browser = CASE WHEN t.check_id IS NOT NULL
                                AND t.config_project IN ('chromium', 'firefox', 'webkit', 'lightpanda')
                               THEN t.config_project ELSE $3 END",
+      leased.project_id,
+      &tests,
+      &browser,
     )
-    .bind(leased.project_id)
-    .bind(&tests)
-    .bind(&browser)
     .fetch_all(&mut *conn)
     .await?;
     let mut masks_by_key: std::collections::HashMap<(String, String), Vec<ferricheck_core::visual::IgnoreRegion>> =

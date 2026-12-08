@@ -1,3 +1,0 @@
--- no-transaction
--- Replaced by jobs_queue_live_shaped.
-DROP INDEX CONCURRENTLY jobs_queue_live;

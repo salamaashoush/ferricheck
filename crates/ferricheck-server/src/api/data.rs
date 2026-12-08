@@ -16,9 +16,9 @@ use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::types::json_lines;
 use crate::auth::OrgAccess;
+use crate::cloud::{Allowance, DataControls, Limits};
 use crate::error::{ApiError, ApiResult};
 use crate::extract::Json;
-use crate::plans::{self, Allowance, DataControls, Limits};
 use crate::state::AppState;
 
 /// A download streams from one statement, which lasts as long as the
@@ -37,9 +37,12 @@ where
   E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
   let row = sqlx::query!(
-    "SELECT plan, run_retention_days, artifact_retention_days, video_retention_days, audit_retention_days,
-            trace_capture, video_capture, session_replays
-     FROM organizations WHERE id = $1",
+    r#"SELECT coalesce(b.plan, 'free') AS "plan!",
+              o.run_retention_days, o.artifact_retention_days, o.video_retention_days, o.audit_retention_days,
+              o.trace_capture, o.video_capture, o.session_replays
+       FROM organizations o
+       LEFT JOIN organization_billing b ON b.org_id = o.id
+       WHERE o.id = $1"#,
     org
   )
   .fetch_one(executor)
@@ -57,22 +60,6 @@ where
       session_replays: row.session_replays,
     },
   ))
-}
-
-/// The plan's limits narrowed by the organization's own controls.
-/// Callers with [`AppState`] should prefer [`effective_for`] so self-hosted
-/// installs respect `plans_enabled` and `retention_days`.
-pub async fn effective<'e, E>(executor: E, org: Uuid) -> sqlx::Result<Limits>
-where
-  E: sqlx::Executor<'e, Database = sqlx::Postgres>,
-{
-  let (plan, controls) = load(executor, org).await?;
-  let limits = if cfg!(feature = "cloud") {
-    plans::limits(&plan)
-  } else {
-    plans::unrestricted(90)
-  };
-  Ok(limits.narrowed(&controls))
 }
 
 /// The organization's effective limits under `state`, narrowed by its own
@@ -225,8 +212,7 @@ async fn export(State(state): State<AppState>, access: OrgAccess) -> ApiResult<R
     // the export is one query that never holds the organization in memory.
     let mut rows = sqlx::query_scalar!(
       r#"SELECT line AS "line!" FROM (
-           SELECT (jsonb_build_object('type', 'organization')
-                   || (to_jsonb(o) - 'stripe_customer_id' - 'stripe_subscription_id'))::text AS line
+           SELECT (jsonb_build_object('type', 'organization') || to_jsonb(o))::text AS line
            FROM organizations o WHERE o.id = $1
            UNION ALL
            SELECT jsonb_build_object('type', 'member', 'user_id', u.id, 'name', u.name, 'email', u.email,

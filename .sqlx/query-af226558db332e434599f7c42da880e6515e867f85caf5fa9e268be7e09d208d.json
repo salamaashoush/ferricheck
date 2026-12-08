@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT provider, model, agent_model, triage_model, base_url FROM org_ai_config WHERE org_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "provider"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "model"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "agent_model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "agent_model"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "triage_model",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "triage_model"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "base_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_ai_config",
+            "name": "base_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "af226558db332e434599f7c42da880e6515e867f85caf5fa9e268be7e09d208d"
+}

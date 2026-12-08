@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM suite_test_triage WHERE suite_run_id = $1 AND test_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "64094271fb4fbf88873138046b866b8bcd081c45ddcd93af5a7d41272cb43cab"
+}

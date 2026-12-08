@@ -94,10 +94,6 @@ jsonschema.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest", "auth", "reqwest"] }
 
 [features]
-default = ["cloud"]
-# Commercial SaaS billing, Stripe checkout/webhooks, and plan enforcement.
-# Build with `--no-default-features` for a stripped self-hosted-only binary.
-cloud = []
 # The control plane's own traces over OTLP, configured by the standard
 # OTEL_EXPORTER_OTLP_* variables.
 otel = ["ferricheck-cli-common/otel"]

@@ -280,10 +280,13 @@ async fn the_operators_organization_is_made_at_start_and_granted_only_explicitly
   second.unwrap();
   bootstrap(&pool, &config).await.unwrap();
   let org = sqlx::query!(
-    r#"SELECT plan, (SELECT count(*) FROM projects p WHERE p.org_id = o.id AND p.slug = 'platform') AS "platform!",
+    r#"SELECT coalesce(b.plan, 'free') AS "plan!",
+              (SELECT count(*) FROM projects p WHERE p.org_id = o.id AND p.slug = 'platform') AS "platform!",
               (SELECT count(*) FROM api_keys k WHERE k.org_id = o.id) AS "keys!",
               (SELECT count(*) FROM memberships m WHERE m.org_id = o.id) AS "members!"
-       FROM organizations o WHERE slug = 'ops'"#
+       FROM organizations o
+       LEFT JOIN organization_billing b ON b.org_id = o.id
+       WHERE o.slug = 'ops'"#
   )
   .fetch_all(&pool)
   .await

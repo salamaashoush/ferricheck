@@ -414,7 +414,9 @@ async fn saml_metadata_of(state: &AppState, org: Uuid, input: &ConnectionInput) 
     if parsed.scheme() != "https" && !state.config.allow_private_egress {
       return Err(ApiError::invalid("samlMetadataUrl", "the metadata URL must be https"));
     }
-    crate::egress::check_url(url, state.config.allow_private_egress)
+    state
+      .egress
+      .check_url(url)
       .map_err(|e| ApiError::invalid("samlMetadataUrl", e))?;
     let response = state
       .egress
@@ -519,7 +521,10 @@ fn valid_issuer(state: &AppState, given: &str) -> ApiResult<String> {
   if parsed.scheme() != "https" && !state.config.allow_private_egress {
     return Err(ApiError::invalid("issuer", "the issuer must be an https URL"));
   }
-  crate::egress::check_url(&issuer, state.config.allow_private_egress).map_err(|e| ApiError::invalid("issuer", e))?;
+  state
+    .egress
+    .check_url(&issuer)
+    .map_err(|e| ApiError::invalid("issuer", e))?;
   Ok(issuer)
 }
 

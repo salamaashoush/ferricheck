@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n         SELECT 1 FROM suite_units u\n         JOIN tests t ON t.id = $2\n         WHERE u.suite_run_id = $1 AND $2 = ANY(u.tests) AND t.project_id = $3\n       ) AS \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2bbeb62773e64637db4931fdd3000b746969ac8372cec2eeeabe146a1618aceb"
+}

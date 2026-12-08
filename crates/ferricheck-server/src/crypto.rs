@@ -66,10 +66,11 @@ pub enum Purpose {
   Mail,
   BrowserProfile,
   SamlSpKey,
-  AnthropicKey,
   AiProvider,
   AuditDestination,
   PasskeySignIn,
+  ProjectSigningKey,
+  ChangeEventSourceSecret,
 }
 
 impl Purpose {
@@ -96,10 +97,11 @@ impl Purpose {
       Self::Mail => "mail",
       Self::BrowserProfile => "browser_profile",
       Self::SamlSpKey => "saml_sp_key",
-      Self::AnthropicKey => "anthropic_key",
       Self::AiProvider => "ai_provider",
       Self::AuditDestination => "audit_destination",
       Self::PasskeySignIn => "passkey_sign_in",
+      Self::ProjectSigningKey => "project_signing_key",
+      Self::ChangeEventSourceSecret => "change_event_source_secret",
     }
   }
 }
@@ -314,19 +316,6 @@ impl Crypto {
       .try_into()
       .map_err(|_| anyhow!("a data key is 32 bytes"))?;
     self.wrap(org, &key)
-  }
-
-  /// A value sealed before data keys existed: `nonce || ciphertext` under
-  /// the operator key, without associated data. Only the data migration
-  /// that re-seals them reads this.
-  pub(crate) fn open_unversioned(&self, sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
-    let (nonce, ciphertext) = sealed
-      .split_at_checked(NONCE_LEN)
-      .ok_or_else(|| anyhow!("sealed value is shorter than its nonce"))?;
-    std::iter::once(self.active.as_ref())
-      .chain(self.previous.iter())
-      .find_map(|key| decrypt(&key.cipher, nonce, ciphertext, b"").ok())
-      .ok_or_else(|| anyhow!("decryption failed: wrong key or corrupt value"))
   }
 }
 

@@ -16,7 +16,7 @@ use std::time::{Duration as Elapsed, Instant};
 use anyhow::{Context, bail};
 use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc};
 use clap::Parser;
-use ferricheck_server::engine::history::{self, Backfill};
+use ferricheck_server::engine::history;
 use ferricheck_server::{AppState, ServerConfig};
 use serde_json::json;
 use sqlx::PgPool;
@@ -76,19 +76,6 @@ async fn measure(pool: PgPool, runs: i64, checks: i64) -> anyhow::Result<()> {
   let week = seed(&pool, runs, checks).await?;
 
   let before = sizes(&pool, &week).await?;
-  let started = Instant::now();
-  let mut steps = 0;
-  loop {
-    match history::backfill_step(&state).await? {
-      Backfill::More => steps += 1,
-      Backfill::Done => break,
-      other => bail!("the backfill stopped: {other:?}"),
-    }
-  }
-  let backfill = started.elapsed().as_secs_f64();
-  let marked: i64 = sqlx::query_scalar("SELECT count(*) FROM runs WHERE keep")
-    .fetch_one(&pool)
-    .await?;
 
   // A reader of runs throughout, as a run list would be, to see how long
   // the swap holds it up.
@@ -115,10 +102,6 @@ async fn measure(pool: PgPool, runs: i64, checks: i64) -> anyhow::Result<()> {
   let secs = |from: DateTime<Utc>, to: Option<DateTime<Utc>>| to.map(|to| (to - from).as_seconds_f64());
   let mb = |bytes: i64| bytes / 1_000_000;
   println!("{runs} runs of {checks} checks at two locations, a week past the detail term");
-  println!(
-    "| backfill | {backfill:.1} s in {steps} steps, {:.0} runs a second, {marked} runs marked either side of a change |",
-    f64::from(u32::try_from(runs)?) / backfill
-  );
   println!(
     "| compaction | {compaction:.1} s: copy and verify {:.1} s, swap {:.2} s, clear and drop {:.1} s |",
     secs(created, verified).unwrap_or_default(),
@@ -212,12 +195,14 @@ async fn sizes(pool: &PgPool, table: &str) -> anyhow::Result<Sizes> {
 /// judged rollup recording writes, as a database from before the history
 /// kept the rest. Returns the week's name.
 async fn seed(pool: &PgPool, runs: i64, checks: i64) -> anyhow::Result<String> {
-  let org: Uuid = sqlx::query_scalar(
-    "INSERT INTO organizations (name, slug, assigned_plan) VALUES ('Acme', 'acme', 'team') RETURNING id",
-  )
-  .fetch_one(pool)
-  .await
-  .context("an organization")?;
+  let org: Uuid = sqlx::query_scalar("INSERT INTO organizations (name, slug) VALUES ('Acme', 'acme') RETURNING id")
+    .fetch_one(pool)
+    .await
+    .context("an organization")?;
+  sqlx::query("INSERT INTO organization_billing (org_id, assigned_plan) VALUES ($1, 'team')")
+    .bind(org)
+    .execute(pool)
+    .await?;
   let project: Uuid =
     sqlx::query_scalar("INSERT INTO projects (org_id, name, slug) VALUES ($1, 'Web', 'web') RETURNING id")
       .bind(org)

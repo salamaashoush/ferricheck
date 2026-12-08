@@ -1,0 +1,80 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT tr.error_fingerprint AS \"fingerprint!\",\n              coalesce(\n                (array_agg(tr.error ORDER BY tr.created_at DESC, tr.id DESC) FILTER (WHERE tr.error IS NOT NULL))[1],\n                ''\n              ) AS \"sample_error!\",\n              count(*) AS \"occurrences!\",\n              count(DISTINCT tr.test_id) AS \"affected_tests!\",\n              max(tr.created_at) AS \"last_seen_at!\",\n              min(tr.created_at) AS \"first_seen_at!\",\n              (array_agg(st.category ORDER BY st.updated_at DESC) FILTER (WHERE st.category IS NOT NULL))[1]\n                AS triage_category,\n              (array_agg(st.issue_url ORDER BY st.updated_at DESC) FILTER (WHERE st.issue_url IS NOT NULL))[1]\n                AS issue_url\n       FROM test_results tr\n       JOIN suite_runs sr ON sr.id = tr.suite_run_id\n       LEFT JOIN suite_test_triage st\n         ON st.suite_run_id = tr.suite_run_id AND st.test_id = tr.test_id\n       WHERE sr.suite_id = $1\n         AND tr.org_id = $2\n         AND tr.status IN ('failed', 'timed_out')\n         AND tr.error_fingerprint IS NOT NULL\n         AND tr.created_at >= now() - make_interval(days => $3)\n         AND ($4::text IS NULL OR sr.branch = $4)\n       GROUP BY tr.error_fingerprint\n       ORDER BY 3 DESC, 5 DESC, tr.error_fingerprint ASC\n       LIMIT 200",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "fingerprint!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "error_fingerprint"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "sample_error!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "occurrences!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "affected_tests!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "last_seen_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "first_seen_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "triage_category",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "issue_url",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b96d5871f7d00dd4c1fa9e0b94be99d612b3029d0e4b3b5296357382c60d1163"
+}

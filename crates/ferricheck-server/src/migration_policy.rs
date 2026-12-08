@@ -9,11 +9,8 @@
 use std::path::Path;
 
 /// Migrations that contract, all written before the first release. Every
-/// install starts from an empty schema, so none of them runs beside the
-/// replicas of an older release.
-const PRE_RELEASE: &[u32] = &[
-  20, 23, 26, 36, 38, 39, 42, 43, 44, 49, 50, 80, 83, 85, 86, 87, 88, 89, 92, 93, 94, 95, 97,
-];
+/// install starts from the v0.1.0 baseline schema, so none is exempted.
+const PRE_RELEASE: &[u32] = &[];
 
 /// What would break a replica of the release before, as it reads and
 /// writes the schema it was built against.

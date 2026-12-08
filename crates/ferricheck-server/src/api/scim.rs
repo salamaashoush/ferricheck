@@ -333,17 +333,16 @@ impl FromRequestParts<AppState> for Scim {
     let Some(token) = bearer(parts).filter(|token| token.starts_with(SCIM_TOKEN_PREFIX)) else {
       return Err(unauthenticated());
     };
-    // Static SQL with bound token hash; joins organizations to refuse tokens
-    // belonging to organizations pending deletion (`deletion_requested_at IS NOT NULL`).
-    let row: Option<TokenRow> = sqlx::query_as(
-      "SELECT t.id, t.org_id, t.last_used_at,
-              EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = t.org_id AND m.user_id = t.created_by
-                      AND m.role = 'owner' AND m.suspended_at IS NULL) AS by_owner
-       FROM scim_tokens t
-       JOIN organizations o ON o.id = t.org_id AND o.deletion_requested_at IS NULL
-       WHERE t.token_hash = $1 AND t.revoked_at IS NULL",
+    let row = sqlx::query_as!(
+      TokenRow,
+      r#"SELECT t.id, t.org_id, t.last_used_at,
+                EXISTS (SELECT 1 FROM memberships m WHERE m.org_id = t.org_id AND m.user_id = t.created_by
+                        AND m.role = 'owner' AND m.suspended_at IS NULL) AS "by_owner!"
+         FROM scim_tokens t
+         JOIN organizations o ON o.id = t.org_id AND o.deletion_requested_at IS NULL
+         WHERE t.token_hash = $1 AND t.revoked_at IS NULL"#,
+      hash_token(token),
     )
-    .bind(hash_token(token))
     .fetch_optional(&state.db)
     .await?;
     let Some(row) = row else {

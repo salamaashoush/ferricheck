@@ -129,7 +129,7 @@ pub struct Measurements {
   pub database_max_connections: i64,
   pub replicas: Vec<Replica>,
   /// Hours of browser time not yet delivered to Stripe, or refused by it.
-  pub usage_reports: crate::billing::report::Backlog,
+  pub usage_reports: crate::cloud::billing::report::Backlog,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,11 +215,7 @@ pub async fn measure(state: &AppState) -> anyhow::Result<Measurements> {
     runs_jobs: row.runs_jobs,
   })
   .collect();
-  let usage_reports = if state.billing.configured() {
-    crate::billing::report::backlog(db).await?
-  } else {
-    crate::billing::report::Backlog::default()
-  };
+  let usage_reports = state.billing.backlog(db).await?;
   Ok(Measurements {
     scheduler_lag_seconds: lag.max(0.0),
     queue_oldest_seconds,
@@ -346,7 +342,7 @@ pub fn judge(condition: Condition, m: &Measurements, memory: &Value, now: DateTi
 
 /// Usage reports Stripe refused, or that have waited long enough to miss
 /// an invoice.
-fn usage_reports(reports: &crate::billing::report::Backlog) -> Option<Bad> {
+fn usage_reports(reports: &crate::cloud::billing::report::Backlog) -> Option<Bad> {
   let why = reports
     .last_error
     .as_deref()
@@ -736,7 +732,7 @@ pub async fn render(state: &AppState) -> anyhow::Result<String> {
   Ok(text)
 }
 
-fn render_usage_reports(text: &mut String, reports: &crate::billing::report::Backlog) {
+fn render_usage_reports(text: &mut String, reports: &crate::cloud::billing::report::Backlog) {
   let count = |n: i64| f64::from(u32::try_from(n).unwrap_or(u32::MAX));
   let _ = writeln!(
     text,

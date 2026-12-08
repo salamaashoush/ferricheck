@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(b.plan, 'free') AS \"plan!\",\n                (SELECT count(*) FROM ai_calls a\n                 WHERE a.org_id = o.id AND a.feature = 'diagnosis' AND NOT a.own_key\n                   AND a.at >= date_trunc('month', now(), 'UTC'))::bigint AS \"calls!\",\n                (SELECT coalesce(sum(a.cost_micros), 0) FROM ai_calls a\n                 WHERE a.org_id = o.id AND a.feature = 'diagnosis' AND NOT a.own_key\n                   AND a.at >= date_trunc('month', now(), 'UTC'))::bigint AS \"spent!\"\n         FROM organizations o LEFT JOIN organization_billing b ON b.org_id = o.id WHERE o.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "plan!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "calls!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "spent!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c4c51548adb611a4192375e9825680599fbbd59fe6ea12b78da506ac7a7fa806"
+}

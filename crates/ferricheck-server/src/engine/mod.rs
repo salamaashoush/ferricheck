@@ -184,43 +184,6 @@ fn spawn_batch_loop<F, Fut>(
   });
 }
 
-fn spawn_billing_reporter(tasks: &mut BackgroundTasks, state: &AppState) {
-  let state = state.clone();
-  let cancel = state.shutdown.clone();
-  tasks.spawn("billing_reporter", async move {
-    run_interval(cancel.clone(), Duration::ZERO, Duration::from_secs(5), || {
-      let state = state.clone();
-      let cancel = cancel.clone();
-      async move {
-        while !cancel.is_cancelled() {
-          match crate::billing::report::deliver_next(&state).await {
-            Ok(true) => {},
-            Ok(false) => break,
-            Err(error) => {
-              tracing::error!(error = %format!("{error:#}"), "reporting usage to Stripe failed");
-              break;
-            },
-          }
-        }
-        while !cancel.is_cancelled() {
-          match crate::billing::report::cancel_next(&state).await {
-            Ok(true) => {},
-            Ok(false) => break,
-            Err(error) => {
-              tracing::error!(
-                error = %format!("{error:#}"),
-                "cancelling a deleted organization's subscription failed"
-              );
-              break;
-            },
-          }
-        }
-      }
-    })
-    .await;
-  });
-}
-
 fn spawn_platform_checks(tasks: &mut BackgroundTasks, state: &AppState) {
   let state = state.clone();
   let cancel = state.shutdown.clone();
@@ -251,12 +214,9 @@ pub fn spawn_all(state: &AppState) -> BackgroundTasks {
   tasks.spawn("offers", scheduler::run_offers(state.clone()));
   tasks.spawn("maintenance", maintenance::run_maintenance(state.clone()));
   tasks.spawn("purges", maintenance::run_purges(state.clone()));
-  tasks.spawn("backfill", history::run_backfill(state.clone()));
   spawn_delivery_loops(&mut tasks, state);
   spawn_health_and_ops_loops(&mut tasks, state);
-  if state.billing.configured() {
-    spawn_billing_reporter(&mut tasks, state);
-  }
+  state.billing.spawn_background(&mut tasks, state);
   spawn_platform_checks(&mut tasks, state);
   spawn_periodic(
     &mut tasks,
@@ -265,7 +225,7 @@ pub fn spawn_all(state: &AppState) -> BackgroundTasks {
     Duration::from_secs(15),
     Duration::from_secs(60),
     |s| async move {
-      match slos::evaluate_all_slos(&s.db, chrono::Utc::now()).await {
+      match slos::evaluate_all_slos(&s.db).await {
         Ok(alerts) if !alerts.is_empty() => {
           tracing::info!(
             transitions = alerts.len(),
@@ -455,6 +415,20 @@ pub fn spawn_hub(state: &AppState) -> BackgroundTasks {
   // Cooperative: `platform::run_replica` listens on `state.shutdown` and
   // removes this replica's row before exiting.
   tasks.spawn("platform_replica", platform::run_replica(state.clone()));
+  tasks
+}
+
+/// Starts ONLY the event hub listener for `ferricheck-server gateway` so
+/// session and access revocations propagate without polling `event_outbox`,
+/// registering in `replicas`, running `tunnel_replica`, or invalidating
+/// `status_cache`.
+#[expect(
+  clippy::must_use_candidate,
+  reason = "callers may drop BackgroundTasks when shutdown is driven via state.shutdown"
+)]
+pub fn spawn_gateway_hub(state: &AppState) -> BackgroundTasks {
+  let mut tasks = BackgroundTasks::new();
+  spawn_until_shutdown(&mut tasks, "event_hub", state, state.hub.clone().run(state.db.clone()));
   tasks
 }
 

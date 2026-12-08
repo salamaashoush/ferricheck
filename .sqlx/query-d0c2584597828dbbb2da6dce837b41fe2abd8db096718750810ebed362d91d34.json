@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT ON (tr.error_fingerprint)\n            tr.error_fingerprint AS \"error_fingerprint!\",\n            st.category,\n            st.issue_url,\n            st.note\n     FROM suite_test_triage st\n     JOIN suite_runs sr ON sr.id = st.suite_run_id\n     JOIN test_results tr ON tr.suite_run_id = st.suite_run_id AND tr.test_id = st.test_id\n     WHERE sr.project_id = $1\n       AND tr.org_id = $2\n       AND tr.error_fingerprint = ANY($3)\n       AND st.suite_run_id <> $4\n       AND tr.status IN ('failed', 'timed_out')\n     ORDER BY tr.error_fingerprint, st.updated_at DESC, st.suite_run_id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "error_fingerprint!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "test_results",
+            "name": "error_fingerprint"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "category",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_test_triage",
+            "name": "category"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "issue_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_test_triage",
+            "name": "issue_url"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "note",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "suite_test_triage",
+            "name": "note"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "d0c2584597828dbbb2da6dce837b41fe2abd8db096718750810ebed362d91d34"
+}

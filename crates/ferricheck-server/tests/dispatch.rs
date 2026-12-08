@@ -877,12 +877,8 @@ async fn one_organization_s_burst_leaves_a_shared_pool_room_for_the_others(pool:
   let location = public_location(db).await;
   let tenants = tenants(db, 2).await;
   let (busy, other) = (&tenants[0], &tenants[1]);
-  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE id = $1")
-    .bind(busy.org)
-    .execute(db)
-    .await
-    .unwrap();
-  let team = ferricheck_server::plans::limits("team");
+  common::assign_plan(db, busy.org, "team").await;
+  let team = ferricheck_server::cloud::QuotaPolicy::cloud(90).limits("team");
   // A thousand tests in a browser, waiting long enough to rank with
   // scheduled runs.
   sqlx::query(
@@ -1165,11 +1161,7 @@ async fn a_pool_runner_is_given_its_browser_s_work_behind_another_browser_s(pool
   let db = &app.state.db;
   let location = public_location(db).await;
   let tenant = tenants(db, 1).await.remove(0);
-  sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE id = $1")
-    .bind(tenant.org)
-    .execute(db)
-    .await
-    .unwrap();
+  common::assign_plan(db, tenant.org, "team").await;
   let in_browser = |browser: &'static str| {
     sqlx::query_scalar::<_, Uuid>(
       "INSERT INTO checks (org_id, project_id, name, kind, config, interval_seconds, timeout_ms)

@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO suite_test_triage\n       (suite_run_id, test_id, org_id, category, issue_url, note, updated_by_name, updated_at)\n     SELECT $1, v.test_id, $2, nullif(v.category, ''), nullif(v.issue_url, ''), v.note, 'Auto-triage', now()\n     FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[]) AS v(test_id, category, issue_url, note)\n     ON CONFLICT (suite_run_id, test_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de67f892cb340d1eef26abfe738311ce7b1500de957f5c85a79750731fc39d5e"
+}

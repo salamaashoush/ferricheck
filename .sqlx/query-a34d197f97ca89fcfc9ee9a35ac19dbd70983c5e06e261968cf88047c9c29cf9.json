@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.browser_block_reason, b.browser_blocked_until, coalesce(b.plan, 'free') AS \"plan!\",\n              EXISTS (SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id\n                      WHERE m.org_id = o.id AND m.role = 'owner' AND u.email_verified_at IS NOT NULL) AS \"verified!\"\n       FROM organizations o\n       LEFT JOIN organization_billing b ON b.org_id = o.id\n       JOIN locations l ON l.id = $2\n       WHERE o.id = $1 AND l.org_id IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "browser_block_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organization_billing",
+            "name": "browser_block_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "browser_blocked_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "organization_billing",
+            "name": "browser_blocked_until"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "plan!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "verified!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "a34d197f97ca89fcfc9ee9a35ac19dbd70983c5e06e261968cf88047c9c29cf9"
+}

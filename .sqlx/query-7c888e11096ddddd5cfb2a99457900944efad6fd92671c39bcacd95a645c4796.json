@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO organization_billing (org_id, browser_blocked_until, browser_block_reason)\n       VALUES ($1, $2, $3)\n       ON CONFLICT (org_id) DO UPDATE SET\n         browser_blocked_until = EXCLUDED.browser_blocked_until,\n         browser_block_reason = EXCLUDED.browser_block_reason",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7c888e11096ddddd5cfb2a99457900944efad6fd92671c39bcacd95a645c4796"
+}

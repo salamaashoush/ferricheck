@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT k.key_id, k.private_key_encrypted, o.slug AS org_slug, p.slug AS project_slug\n     FROM project_signing_keys k\n     JOIN organizations o ON o.id = k.org_id\n     JOIN projects p ON p.id = k.project_id\n     WHERE k.org_id = $1\n       AND k.project_id = $2\n       AND k.state = 'active'\n       AND k.revoked_at IS NULL\n       AND (k.expires_at IS NULL OR k.expires_at > now())\n     ORDER BY k.created_at DESC\n     LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project_signing_keys",
+            "name": "key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "private_key_encrypted",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "project_signing_keys",
+            "name": "private_key_encrypted"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "org_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "project_slug",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ba8bb8e8e4eec04852a0f94a20c365ad1175e9766caa238565eab16fbb45c1f7"
+}

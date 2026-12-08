@@ -613,12 +613,14 @@ async fn queue_runs(
   )
   .fetch_all(&mut **tx)
   .await?;
-  crate::billing::meter::admit_queued(
-    state,
-    access.org_id,
-    queued.iter().map(|job| (job.location_id, job.browser)),
-  )
-  .await?;
+  state
+    .billing
+    .admit_queued(
+      state,
+      access.org_id,
+      queued.iter().map(|job| (job.location_id, job.browser)),
+    )
+    .await?;
   let locations: BTreeSet<Uuid> = queued.iter().map(|job| job.location_id).collect();
   for location in locations {
     wake_location(&mut **tx, location).await?;

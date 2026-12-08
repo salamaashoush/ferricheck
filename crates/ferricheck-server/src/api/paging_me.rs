@@ -288,7 +288,9 @@ async fn add_browser(
       "a push service's address starts with https://",
     ));
   }
-  crate::egress::check_url(endpoint, state.config.allow_private_egress)
+  state
+    .egress
+    .check_url(endpoint)
     .map_err(|m| ApiError::invalid("endpoint", m))?;
   let keys = push::Keys {
     p256dh: input.keys.p256dh,

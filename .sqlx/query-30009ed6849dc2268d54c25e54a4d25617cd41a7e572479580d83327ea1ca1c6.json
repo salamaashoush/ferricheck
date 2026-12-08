@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT date_trunc('day', coalesce(r.started_at, r.created_at), 'UTC') AS \"day!\",\n              count(*) AS \"runs!\",\n              count(*) FILTER (WHERE r.status = 'passed') AS \"passed!\",\n              count(*) FILTER (WHERE r.status = 'failed') AS \"failed!\",\n              coalesce(sum(r.flaky), 0)::bigint AS \"flaky_tests!\",\n              (percentile_cont(0.5) WITHIN GROUP (\n                 ORDER BY extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000\n              ) FILTER (WHERE r.finished_at IS NOT NULL))::bigint AS p50_duration_ms,\n              (percentile_cont(0.95) WITHIN GROUP (\n                 ORDER BY extract(epoch FROM (r.finished_at - coalesce(r.started_at, r.created_at))) * 1000\n              ) FILTER (WHERE r.finished_at IS NOT NULL))::bigint AS p95_duration_ms\n       FROM suite_runs r\n       WHERE r.suite_id = $1\n         AND r.status IN ('passed', 'failed')\n         AND coalesce(r.started_at, r.created_at) >= now() - make_interval(days => $2)\n         AND ($3::text IS NULL OR r.branch = $3)\n       GROUP BY 1\n       ORDER BY 1 ASC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "day!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "runs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "passed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "failed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "flaky_tests!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "p50_duration_ms",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "p95_duration_ms",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "30009ed6849dc2268d54c25e54a4d25617cd41a7e572479580d83327ea1ca1c6"
+}

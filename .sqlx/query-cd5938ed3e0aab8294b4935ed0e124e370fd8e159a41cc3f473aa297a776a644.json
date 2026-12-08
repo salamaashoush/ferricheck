@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT ch.id\n     FROM alert_channels ch\n     WHERE ch.org_id = $1\n       AND ch.enabled\n       AND ch.deleted_at IS NULL\n       AND $2 = ANY(ch.events)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "alert_channels",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cd5938ed3e0aab8294b4935ed0e124e370fd8e159a41cc3f473aa297a776a644"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE change_event_sources SET last_received_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "deeb86980f4c08e3840ee6ffc7794ea12984f08aaedb9b0c65d4fdee2b50e675"
+}

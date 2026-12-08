@@ -228,7 +228,7 @@ fn validate_config(
     } => {
       let endpoint = endpoint.map(|url| url.trim().to_owned()).filter(|url| !url.is_empty());
       if let Some(url) = &endpoint {
-        crate::egress::check_url(url, allow_private).map_err(|why| ApiError::invalid("config.endpoint", why))?;
+        crate::egress::check_url_with_policy(url, policy).map_err(|why| ApiError::invalid("config.endpoint", why))?;
         if !url.starts_with("https://") && !allow_private {
           return Err(ApiError::invalid("config.endpoint", "the endpoint must use https"));
         }
@@ -254,7 +254,7 @@ fn validate_config(
       sourcetype,
     } => {
       let url = required("config.url", &url, 500)?;
-      crate::egress::check_url(&url, allow_private).map_err(|why| ApiError::invalid("config.url", why))?;
+      crate::egress::check_url_with_policy(&url, policy).map_err(|why| ApiError::invalid("config.url", why))?;
       if !url.starts_with("https://") && !allow_private {
         return Err(ApiError::invalid("config.url", "the collector must use https"));
       }

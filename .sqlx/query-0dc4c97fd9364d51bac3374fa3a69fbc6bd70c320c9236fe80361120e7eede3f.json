@@ -1,0 +1,96 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id AS check_id,\n              p.slug AS project,\n              c.name AS check_name,\n              c.kind,\n              COALESCE(l.slug, s.location_id::text) AS \"location!\",\n              s.status,\n              s.last_duration_ms\n       FROM check_state s\n       JOIN checks c ON c.id = s.check_id\n       JOIN projects p ON p.id = c.project_id\n       LEFT JOIN locations l ON l.id = s.location_id\n       WHERE c.org_id = $1\n         AND c.enabled\n         AND p.deleted_at IS NULL\n         AND ($2::uuid[] IS NULL OR p.id = ANY($2))\n       ORDER BY p.slug, c.name, c.id, 5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "check_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "slug"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "check_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "checks",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "location!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "last_duration_ms",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "check_state",
+            "name": "last_duration_ms"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "0dc4c97fd9364d51bac3374fa3a69fbc6bd70c320c9236fe80361120e7eede3f"
+}

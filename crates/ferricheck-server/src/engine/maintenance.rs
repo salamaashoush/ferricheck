@@ -8,10 +8,10 @@ use chrono::{DateTime, Utc};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use crate::cloud::DataControls;
 use crate::engine::history;
 use crate::events::EventKind;
 use crate::events::publish;
-use crate::plans::DataControls;
 use crate::state::AppState;
 use crate::storage::Storage;
 
@@ -465,15 +465,15 @@ async fn sweep_growth_tables(state: &AppState, failed: &mut Vec<&'static str>) {
     failed,
     "agent runs",
     in_batches(&state.shutdown, || async {
-      sqlx::query(
+      sqlx::query!(
         "DELETE FROM agent_runs WHERE id IN (
            SELECT id FROM agent_runs
            WHERE status IN ('succeeded', 'failed', 'stopped', 'cancelled')
              AND coalesce(finished_at, updated_at) < now() - make_interval(days => $2)
            LIMIT $1 FOR UPDATE SKIP LOCKED)",
+        BATCH,
+        retention_days,
       )
-      .bind(BATCH)
-      .bind(retention_days)
       .execute(&state.db)
       .await
     })
@@ -614,8 +614,10 @@ async fn close_abandoned_tunnels(state: &AppState) -> anyhow::Result<()> {
 pub async fn apply_org_retention(state: &AppState) -> anyhow::Result<()> {
   trim_history(state).await?;
   let orgs = sqlx::query!(
-    "SELECT id, plan, run_retention_days, audit_retention_days FROM organizations
-     WHERE deletion_requested_at IS NULL"
+    r#"SELECT o.id, coalesce(b.plan, 'free') AS "plan!", o.run_retention_days, o.audit_retention_days
+       FROM organizations o
+       LEFT JOIN organization_billing b ON b.org_id = o.id
+       WHERE o.deletion_requested_at IS NULL"#
   )
   .fetch_all(&state.db)
   .await?;
@@ -668,11 +670,13 @@ async fn trim_history(state: &AppState) -> anyhow::Result<()> {
       let deleted = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM {table} WHERE (check_id, hour, location_id) IN (
            SELECT h.check_id, h.hour, h.location_id
-           FROM checks c JOIN organizations o ON o.id = c.org_id
+           FROM checks c
+           JOIN organizations o ON o.id = c.org_id
+           LEFT JOIN organization_billing b ON b.org_id = o.id
            CROSS JOIN LATERAL (
              SELECT h.check_id, h.hour, h.location_id FROM {table} h
              WHERE h.check_id = c.id AND h.hour < now() - make_interval(days => least(
-               coalesce((SELECT p.days FROM unnest($1::text[], $2::int[]) AS p(plan, days) WHERE p.plan = o.plan),
+               coalesce((SELECT p.days FROM unnest($1::text[], $2::int[]) AS p(plan, days) WHERE p.plan = coalesce(b.plan, 'free')),
                         (SELECT p.days FROM unnest($1::text[], $2::int[]) AS p(plan, days) WHERE p.plan = 'free')),
                coalesce(o.run_retention_days, 2147483647), $3))
              LIMIT $4

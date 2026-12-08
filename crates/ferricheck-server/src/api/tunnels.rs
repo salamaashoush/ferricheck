@@ -685,9 +685,14 @@ async fn close_ephemeral(
 }
 
 async fn org_plan(state: &AppState, org: Uuid) -> sqlx::Result<String> {
-  sqlx::query_scalar!("SELECT plan FROM organizations WHERE id = $1", org)
-    .fetch_one(&state.db)
-    .await
+  sqlx::query_scalar!(
+    r#"SELECT coalesce(b.plan, 'free') AS "plan!"
+       FROM organizations o LEFT JOIN organization_billing b ON b.org_id = o.id
+       WHERE o.id = $1"#,
+    org
+  )
+  .fetch_one(&state.db)
+  .await
 }
 
 /// Tunnels of `org` with an agent connected, `except` one.
@@ -1792,12 +1797,14 @@ async fn agent_socket(
   let token = bearer(&headers)?;
   let tunnel = sqlx::query_as!(
     AgentTunnel,
-    "SELECT t.id, t.org_id, t.project_id, t.name, t.allowlist, o.plan, k.id AS key_id
-     FROM tunnel_keys k JOIN tunnels t ON t.id = k.tunnel_id
-     JOIN organizations o ON o.id = t.org_id AND o.deletion_requested_at IS NULL
-     JOIN projects p ON p.id = t.project_id AND p.deleted_at IS NULL
-     WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
-       AND t.closed_at IS NULL",
+    r#"SELECT t.id, t.org_id, t.project_id, t.name, t.allowlist,
+              coalesce(b.plan, 'free') AS "plan!", k.id AS key_id
+       FROM tunnel_keys k JOIN tunnels t ON t.id = k.tunnel_id
+       JOIN organizations o ON o.id = t.org_id AND o.deletion_requested_at IS NULL
+       LEFT JOIN organization_billing b ON b.org_id = o.id
+       JOIN projects p ON p.id = t.project_id AND p.deleted_at IS NULL
+       WHERE k.token_hash = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
+         AND t.closed_at IS NULL"#,
     hash_token(token),
   )
   .fetch_optional(&state.db)

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE test_results AS tr\n     SET error_fingerprint = v.fp\n     FROM unnest($1::uuid[], $2::text[]) AS v(id, fp)\n     WHERE tr.id = v.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b61a19c13e3fdff7eaeef919b6da827fc7b8446881d08bd0d3a13f646fb101b0"
+}

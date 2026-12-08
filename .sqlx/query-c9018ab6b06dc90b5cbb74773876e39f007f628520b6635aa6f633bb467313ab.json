@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO suite_test_triage\n         (suite_run_id, test_id, org_id, category, updated_by, api_key_id, updated_by_name, updated_at)\n       SELECT $1, test_id, $3, $4, $5, $6,\n              coalesce((SELECT coalesce(name, email) FROM users WHERE id = $5),\n                       (SELECT name FROM api_keys WHERE id = $6)),\n              now()\n       FROM unnest($2::uuid[]) AS test_id\n       ON CONFLICT (suite_run_id, test_id) DO UPDATE\n         SET category = EXCLUDED.category,\n             updated_by = EXCLUDED.updated_by,\n             api_key_id = EXCLUDED.api_key_id,\n             updated_by_name = EXCLUDED.updated_by_name,\n             updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c9018ab6b06dc90b5cbb74773876e39f007f628520b6635aa6f633bb467313ab"
+}

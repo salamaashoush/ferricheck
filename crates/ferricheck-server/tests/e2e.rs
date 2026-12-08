@@ -493,10 +493,7 @@ async fn browser_checks_run_through_ferridriver(_: PgPoolOptions, connect: PgCon
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     // Video is a paid capture.
-    sqlx::query!("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1", org)
-      .execute(&pool)
-      .await
-      .unwrap();
+    common::assign_plan_by_slug(&pool, &org, "team").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let secret = app
       .post(
@@ -781,10 +778,7 @@ async fn plain_scripts_run_as_checks_with_the_check_api(_: PgPoolOptions, connec
     let (port, seen) = shop_and_pixel().await;
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    sqlx::query!("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1", org)
-      .execute(&pool)
-      .await
-      .unwrap();
+    common::assign_plan_by_slug(&pool, &org, "team").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     for (name, value) in [("SIGNUP_EMAIL", SECRET), ("API_KEY", API_KEY)] {
       let secret = app
@@ -5927,10 +5921,7 @@ async fn browser_checks_run_in_a_sandbox_their_proxy_alone_leads_out_of(_: PgPoo
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     // Keeping every run's trace is a paid capture.
-    sqlx::query!("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1", org)
-      .execute(&pool)
-      .await
-      .unwrap();
+    common::assign_plan_by_slug(&pool, &org, "team").await;
     let secret = app
       .post(
         &format!("/api/v1/orgs/{org}/variables"),
@@ -6786,10 +6777,7 @@ async fn monitors_keep_their_schedule_while_the_browser_slot_is_busy(_: PgPoolOp
     let link = slow_link(plane, Duration::from_millis(300)).await;
     let site = target(Arc::new(AtomicBool::new(true))).await;
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
-    sqlx::query!("UPDATE organizations SET assigned_plan = 'enterprise' WHERE slug = $1", org)
-      .execute(&pool)
-      .await
-      .unwrap();
+    common::assign_plan_by_slug(&pool, &org, "enterprise").await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let checks = format!("/api/v1/orgs/{org}/projects/web/checks");
     let busy = app
@@ -7015,11 +7003,7 @@ async fn no_browser_outlives_its_session(_: PgPoolOptions, connect: PgConnectOpt
 
     let (cookie, org) = app.signup("salama@example.com", "Acme").await;
     // Four sessions at once, which the Free plan does not hold.
-    sqlx::query("UPDATE organizations SET assigned_plan = 'team' WHERE slug = $1")
-      .bind(&org)
-      .execute(&pool)
-      .await
-      .unwrap();
+    common::assign_plan_by_slug(&pool, &org, "team").await;
     let project = app.project(&cookie, &org).await;
     let (location, runner_key) = app.location_with_key(&cookie, &org).await;
     let work_dir = std::env::temp_dir().join(format!("ferricheck-sessions-{}", uuid::Uuid::now_v7()));
@@ -8246,8 +8230,8 @@ async fn a_session_is_opened_and_driven_through_the_gateway(_: PgPoolOptions, co
     gateway_config.internal_url = Some(gateway_url.clone());
     gateway_config.session_url = Some(gateway_url.clone());
     let gateway = ferricheck_server::AppState::new(pool.clone(), gateway_config).unwrap();
-    ferricheck_server::engine::spawn_hub(&gateway);
-    let router = ferricheck_server::api::gateway_router(gateway.clone());
+    ferricheck_server::engine::spawn_gateway_hub(&gateway);
+    let router = ferricheck_server::api::gateway_router(gateway.clone(), None);
     tokio::spawn(async move {
       axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
         .await

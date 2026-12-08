@@ -21,7 +21,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use common::TestApp;
-use ferricheck_server::billing::report::deliver_next;
+use ferricheck_server::cloud::billing::report::deliver_next;
 use ferricheck_server::engine::metering::meter;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -639,7 +639,10 @@ async fn drain(app: &TestApp) {
 /// prices, on the key the organization's credit gives; or why it may not.
 async fn agent_turn(app: &TestApp, org: Uuid) -> Result<i64, String> {
   use ferricheck_server::ai::{Caller, Feature, Recorded};
-  let key = ferricheck_server::billing::agent::credit(&app.state, org)
+  let key = app
+    .state
+    .billing
+    .agent_credit(&app.state, org)
     .await
     .map_err(|error| error.to_string())?;
   let project = sqlx::query_scalar("SELECT id FROM projects WHERE org_id = $1 LIMIT 1")
@@ -1167,8 +1170,12 @@ async fn only_browser_time_on_public_pools_inside_a_subscription_is_reported(poo
     work(&world.app, org, world.public, Some("chromium"), since, 500).await;
   }
   sqlx::query(
-    "UPDATE organizations SET assigned_plan = 'enterprise', stripe_customer_id = 'cus_initech', billing_usage_from = $2
-     WHERE slug = $1",
+    "INSERT INTO organization_billing (org_id, assigned_plan, stripe_customer_id, billing_usage_from)
+     SELECT id, 'enterprise', 'cus_initech', $2 FROM organizations WHERE slug = $1
+     ON CONFLICT (org_id) DO UPDATE SET
+       assigned_plan = EXCLUDED.assigned_plan,
+       stripe_customer_id = EXCLUDED.stripe_customer_id,
+       billing_usage_from = EXCLUDED.billing_usage_from",
   )
   .bind(&assigned_slug)
   .bind(before)
@@ -1497,12 +1504,12 @@ async fn the_free_allowance_refuses_browser_work_until_the_next_month(pool: PgPo
   world
     .event("customer.subscription.deleted", json!({ "id": "sub_1" }))
     .await;
-  sqlx::query("UPDATE organizations SET billing_usage_until = NULL WHERE id = $1")
+  sqlx::query("UPDATE organization_billing SET billing_usage_until = NULL WHERE org_id = $1")
     .bind(world.org)
     .execute(&world.app.state.db)
     .await
     .unwrap();
-  ferricheck_server::billing::meter::recompute(&world.app.state, world.org)
+  ferricheck_server::cloud::billing::meter::recompute(&world.app.state, world.org)
     .await
     .unwrap();
   assert_eq!(world.billing().await["blocked"]["reason"], "allowance");
@@ -1515,7 +1522,7 @@ async fn the_free_allowance_refuses_browser_work_until_the_next_month(pool: PgPo
     .await
     .unwrap();
   sqlx::query(
-    "UPDATE organizations SET browser_blocked_until = browser_blocked_until - interval '1 month' WHERE id = $1",
+    "UPDATE organization_billing SET browser_blocked_until = browser_blocked_until - interval '1 month' WHERE org_id = $1",
   )
   .bind(world.org)
   .execute(&world.app.state.db)
@@ -1710,7 +1717,7 @@ async fn a_lost_answer_is_settled_by_stripes_summary_not_by_what_it_refuses(pool
 /// cancellation of no other's subscription behind it.
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn a_cancellation_waiting_on_its_report_holds_up_no_other(pool: PgPool) {
-  use ferricheck_server::billing::report::cancel_next;
+  use ferricheck_server::cloud::billing::report::cancel_next;
   let world = world(pool).await;
   world
     .subscribe("sub_1", "team", "active", this_hour() - Duration::days(2))
@@ -1791,7 +1798,7 @@ async fn a_job_the_meter_has_not_counted_is_in_the_final_report(pool: PgPool) {
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn deleting_an_organization_cancels_its_subscription_once_its_last_hours_are_reported(pool: PgPool) {
-  use ferricheck_server::billing::report::cancel_next;
+  use ferricheck_server::cloud::billing::report::cancel_next;
   let world = world(pool).await;
   world
     .subscribe("sub_1", "team", "active", this_hour() - Duration::days(2))
@@ -1833,7 +1840,7 @@ async fn deleting_an_organization_cancels_its_subscription_once_its_last_hours_a
     "every full hour before the deletion, in one report"
   );
   let held: (Option<String>, Option<String>, String) =
-    sqlx::query_as("SELECT billing_plan, stripe_subscription_id, plan FROM organizations WHERE id = $1")
+    sqlx::query_as("SELECT billing_plan, stripe_subscription_id, plan FROM organization_billing WHERE org_id = $1")
       .bind(world.org)
       .fetch_one(&world.app.state.db)
       .await
@@ -1911,17 +1918,23 @@ async fn deleting_an_organization_cancels_its_subscription_once_its_last_hours_a
 
 #[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
 async fn a_cancellation_stripe_refuses_alerts_the_operator(pool: PgPool) {
-  use ferricheck_server::billing::report::cancel_next;
+  use ferricheck_server::cloud::billing::report::cancel_next;
   use ferricheck_server::engine::platform::{Condition, judge, measure};
   let world = world(pool).await;
   world.subscribe("sub_1", "pro", "active", this_hour()).await;
   // A second organization whose subscription Stripe no longer has.
   let (cookie, slug) = world.app.signup("salama+gone@example.com", "Globex").await;
-  sqlx::query("UPDATE organizations SET stripe_subscription_id = 'sub_gone', billing_plan = 'pro' WHERE slug = $1")
-    .bind(&slug)
-    .execute(&world.app.state.db)
-    .await
-    .unwrap();
+  sqlx::query(
+    "INSERT INTO organization_billing (org_id, stripe_subscription_id, billing_plan)
+     SELECT id, 'sub_gone', 'pro' FROM organizations WHERE slug = $1
+     ON CONFLICT (org_id) DO UPDATE SET
+       stripe_subscription_id = EXCLUDED.stripe_subscription_id,
+       billing_plan = EXCLUDED.billing_plan",
+  )
+  .bind(&slug)
+  .execute(&world.app.state.db)
+  .await
+  .unwrap();
   for (slug, cookie) in [(&world.slug, &world.cookie), (&slug, &cookie)] {
     let deleted = world
       .app
