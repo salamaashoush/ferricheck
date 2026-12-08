@@ -12911,6 +12911,10 @@
           "$ref": "#/$defs/Changes",
           "description": "The project's alert routes, by key."
         },
+        "slos": {
+          "$ref": "#/$defs/Changes",
+          "description": "The project's Service Level Objectives, by name."
+        },
         "unchanged": {
           "items": {
             "type": "string"
@@ -12940,6 +12944,7 @@
         "variables",
         "routes",
         "maintenance",
+        "slos",
         "dryRun"
       ],
       "type": "object"

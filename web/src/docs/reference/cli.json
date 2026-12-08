@@ -944,6 +944,114 @@
       "usage": "ferricheck migrate [OPTIONS] <COMMAND>"
     },
     {
+      "about": "Launch `ferridriver codegen` interactively to record a browser check or test in TypeScript, Gherkin BDD, or Rust.",
+      "args": [
+        {
+          "default": null,
+          "env": null,
+          "help": "Starting URL to open in the interactive recording browser.",
+          "long": null,
+          "name": "<URL>",
+          "positional": true,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "URL",
+          "values": []
+        },
+        {
+          "default": "test",
+          "env": null,
+          "help": "Generated test format.",
+          "long": "format",
+          "name": "--format",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "FORMAT",
+          "values": [
+            {
+              "help": "TypeScript `@ferridriver/test` spec (`--language ts --target test`).",
+              "name": "test"
+            },
+            {
+              "help": "Cucumber Gherkin `.feature` file (`--language gherkin`).",
+              "name": "bdd"
+            },
+            {
+              "help": "Rust `#[ferritest]` integration test (`--language rust`).",
+              "name": "rust"
+            }
+          ]
+        },
+        {
+          "default": "chromium",
+          "env": null,
+          "help": "Browser engine to launch for recording.",
+          "long": "browser",
+          "name": "--browser",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BROWSER",
+          "values": [
+            {
+              "help": "Chromium browser engine.",
+              "name": "chromium"
+            },
+            {
+              "help": "Mozilla Firefox browser engine.",
+              "name": "firefox"
+            },
+            {
+              "help": "Apple `WebKit` browser engine.",
+              "name": "webkit"
+            }
+          ]
+        },
+        {
+          "default": null,
+          "env": null,
+          "help": "File to write the recorded test into; prints to stdout when omitted.",
+          "long": "out",
+          "name": "--out",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": "o",
+          "value": "FILE",
+          "values": []
+        },
+        {
+          "default": "ferridriver",
+          "env": "FERRICHECK_FERRIDRIVER",
+          "help": "The `ferridriver` binary used to launch the interactive recorder.",
+          "long": "ferridriver",
+          "name": "--ferridriver",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "BIN",
+          "values": []
+        }
+      ],
+      "examples": [
+        "ferricheck record https://example.com",
+        "ferricheck record https://example.com --format bdd --out features/checkout.feature",
+        "ferricheck record https://example.com --format test --browser firefox --out checks/login.spec.ts"
+      ],
+      "longAbout": null,
+      "operating": false,
+      "path": [
+        "record"
+      ],
+      "subcommands": [],
+      "usage": "ferricheck record [OPTIONS] [URL]"
+    },
+    {
       "about": "Sync the checks, values, alert routes and maintenance windows declared in a file to a project.",
       "args": [
         {
@@ -1087,6 +1195,45 @@
           "required": false,
           "short": null,
           "value": "NAME",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
+          "help": "Record a deployment change event after a successful non-dry-run deploy.",
+          "long": "record-change",
+          "name": "--record-change",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
+          "help": "Title for the recorded change event (implies `--record-change`).",
+          "long": "change-title",
+          "name": "--change-title",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "TITLE",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": null,
+          "help": "Release version or commit SHA for the recorded change event (implies `--record-change`).",
+          "long": "change-revision",
+          "name": "--change-revision",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "REV",
           "values": []
         },
         {

@@ -36,7 +36,7 @@ resource "ferricheck_check" "health" {
 
 - `config` (String) The kind's settings as JSON, as the API's `config` for the kind takes them: `jsonencode({ url = "https://example.com/health" })`. Settings left out take the server's defaults, which do not show as a change.
 - `interval_seconds` (Number) How often it runs.
-- `kind` (String) `http`, `tcp`, `dns`, `ssl`, `browser`, `multistep`, `heartbeat`, `performance` or `accessibility`.
+- `kind` (String) `http`, `tcp`, `dns`, `ssl`, `browser`, `multistep`, `heartbeat`, `performance`, `accessibility`, `audit`, `heap`, `mcp`, `llm` or `webmcp`.
 - `name` (String) Its name, unique in the project.
 - `project` (String) The project's slug. The check's project.
 

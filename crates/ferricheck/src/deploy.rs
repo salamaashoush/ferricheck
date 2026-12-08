@@ -99,7 +99,28 @@ pub struct DeployArgs {
   #[arg(long, value_name = "NAME")]
   environment: Option<String>,
   #[command(flatten)]
+  change: RecordChangeArgs,
+  #[command(flatten)]
   idempotency: Idempotency,
+}
+
+#[derive(Debug, Default, clap::Args)]
+struct RecordChangeArgs {
+  /// Record a deployment change event after a successful non-dry-run deploy.
+  #[arg(long)]
+  record_change: bool,
+  /// Title for the recorded change event (implies `--record-change`).
+  #[arg(long, value_name = "TITLE")]
+  change_title: Option<String>,
+  /// Release version or commit SHA for the recorded change event (implies `--record-change`).
+  #[arg(long, value_name = "REV")]
+  change_revision: Option<String>,
+}
+
+impl RecordChangeArgs {
+  const fn enabled(&self) -> bool {
+    self.record_change || self.change_title.is_some() || self.change_revision.is_some()
+  }
 }
 
 /// A declaration with its script files read.
@@ -119,6 +140,8 @@ pub struct Declaration {
   pub alerts: Option<Value>,
   /// The project's maintenance windows.
   pub maintenance: Option<Value>,
+  /// The project's Service Level Objectives (`[[slo]]`).
+  pub slos: Option<Value>,
 }
 
 impl Declaration {
@@ -227,6 +250,7 @@ fn read_inner(file: &Path, require_project: bool) -> anyhow::Result<Declaration>
     checks: resolved,
     alerts,
     maintenance: declaration.get("maintenance").cloned(),
+    slos: declaration.get("slo").cloned(),
   })
 }
 
@@ -251,6 +275,7 @@ pub fn file_schema(doc: &Value) -> anyhow::Result<Value> {
   let checks = properties
     .remove("checks")
     .context("the deploy request has no checks")?;
+  let slos = properties.remove("slos");
   let mut entries = vec![(
     "project".to_owned(),
     serde_json::json!({
@@ -267,6 +292,16 @@ pub fn file_schema(doc: &Value) -> anyhow::Result<Value> {
       "description": "One `[[check]]` table per check. A browser check's `config.scriptFile` names a file beside this one, read into `config.script` when deploying.",
     }),
   ));
+  if let Some(slos) = slos {
+    entries.push((
+      "slo".to_owned(),
+      serde_json::json!({
+        "type": "array",
+        "items": slos["items"].clone(),
+        "description": "One `[[slo]]` table per Service Level Objective.",
+      }),
+    ));
+  }
   *properties = entries.into_iter().collect();
   file["required"] = serde_json::json!(["project"]);
   file["description"] = Value::String(
@@ -335,6 +370,7 @@ pub fn load(file: &Path) -> anyhow::Result<Value> {
     ("environments", declaration.environments),
     ("alerts", declaration.alerts),
     ("maintenance", declaration.maintenance),
+    ("slos", declaration.slos),
   ] {
     if let Some(value) = value {
       body[key] = value;
@@ -361,7 +397,7 @@ pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
   // what the key covers, so a rerun after the deploy went through gets its
   // answer back instead of a new plan.
   let key = args.idempotency.key();
-  let result = match args.remote.send_keyed(Method::POST, &path, &body, &key).await {
+  let mut result = match args.remote.send_keyed(Method::POST, &path, &body, &key).await {
     Err(error) if confirmation(&error).is_some() => {
       let confirmation = confirmation(&error).cloned().unwrap_or_default();
       if !args.yes {
@@ -392,7 +428,7 @@ pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
       out.line(format!("{mark} {key}"));
     }
   }
-  for (kind, field) in [("route", "routes"), ("window", "maintenance")] {
+  for (kind, field) in [("route", "routes"), ("window", "maintenance"), ("slo", "slos")] {
     for (change, mark) in [("created", '+'), ("updated", '~'), ("deleted", '-')] {
       for key in result[field][change]
         .as_array()
@@ -409,6 +445,29 @@ pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
   out.line(format!(
     "{verb} in {project}: {created} created, {updated} updated, {deleted} deleted"
   ));
+  if !args.dry_run && args.change.enabled() {
+    let environment = body["environment"].as_str();
+    let payload = build_change_event_payload(
+      &project,
+      environment,
+      args.change.change_title.as_deref(),
+      args.change.change_revision.as_deref(),
+      created,
+      updated,
+      deleted,
+    );
+    let recorded = args
+      .remote
+      .send(Method::POST, &projects::path(&project, "change-events"), Some(&payload))
+      .await
+      .context("deploy succeeded, but recording the change event failed")?;
+    if let Some(title) = recorded["title"].as_str() {
+      out.line(format!("recorded change event: {title}"));
+    }
+    if let Some(obj) = result.as_object_mut() {
+      obj.insert("changeEvent".to_owned(), recorded);
+    }
+  }
   if out.human()
     && let Ok(described) = args.remote.send(Method::GET, &projects::path(&project, ""), None).await
     && let Some(url) = described["url"].as_str()
@@ -416,6 +475,51 @@ pub async fn run(args: DeployArgs, out: Output) -> anyhow::Result<Value> {
     out.line(format!("{url}/checks"));
   }
   Ok(result)
+}
+
+/// Builds the `POST .../change-events` payload for `ferricheck deploy --record-change`.
+fn build_change_event_payload(
+  project: &str,
+  environment: Option<&str>,
+  title: Option<&str>,
+  revision: Option<&str>,
+  created: usize,
+  updated: usize,
+  deleted: usize,
+) -> Value {
+  let revision = revision.map(str::trim).filter(|s| !s.is_empty());
+  let environment = environment.map(str::trim).filter(|s| !s.is_empty());
+  let resolved_title = title.map(str::trim).filter(|s| !s.is_empty()).map_or_else(
+    || match (environment, revision) {
+      (Some(env), Some(rev)) => format!("Deploy {project} ({env}, {rev})"),
+      (Some(env), None) => format!("Deploy {project} ({env})"),
+      (None, Some(rev)) => format!("Deploy {project} ({rev})"),
+      (None, None) => format!("Deploy {project}"),
+    },
+    str::to_owned,
+  );
+  let resolved_title: String = resolved_title.chars().take(200).collect();
+
+  let mut payload = json!({
+    "kind": "deploy",
+    "source": "ferricheck-deploy",
+    "title": resolved_title,
+    "metadata": {
+      "created": created,
+      "updated": updated,
+      "deleted": deleted,
+    },
+  });
+  if let Some(env) = environment {
+    payload["environment"] = Value::String(env.to_owned());
+  }
+  if let Some(rev) = revision {
+    payload["version"] = Value::String(rev.to_owned());
+    if (7..=40).contains(&rev.len()) && rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+      payload["commitSha"] = Value::String(rev.to_owned());
+    }
+  }
+  payload
 }
 
 /// The plan and token of a deploy the control plane held for confirming.
@@ -566,6 +670,29 @@ pub fn to_toml(declaration: &Value) -> anyhow::Result<String> {
       toml::Value::Array(windows.iter().filter_map(toml_value).collect()),
     );
   }
+  if let Some(slos) = declaration["slos"].as_array().filter(|slos| !slos.is_empty()) {
+    const SLO_LEADING: [&str; 9] = [
+      "name",
+      "description",
+      "sliKind",
+      "latencyThresholdMs",
+      "targetPct",
+      "windowDays",
+      "minRunsForAlert",
+      "enabled",
+      "checks",
+    ];
+    let entries: Vec<toml::Value> = slos
+      .iter()
+      .filter_map(Value::as_object)
+      .map(|slo| {
+        let leading = SLO_LEADING.iter().filter_map(|key| slo.get_key_value(*key));
+        let rest = slo.iter().filter(|(key, _)| !SLO_LEADING.contains(&key.as_str()));
+        toml::Value::Table(table(leading.chain(rest)))
+      })
+      .collect();
+    file.insert("slo".to_owned(), toml::Value::Array(entries));
+  }
   Ok(toml::to_string(&file)?)
 }
 
@@ -608,10 +735,12 @@ mod tests {
     assert!(keys.contains(&"project"));
     assert_eq!(file["required"], serde_json::json!(["project"]));
     assert!(keys.contains(&"check") && !keys.contains(&"checks"), "{keys:?}");
+    assert!(keys.contains(&"slo") && !keys.contains(&"slos"), "{keys:?}");
     for flag in super::REQUEST_ONLY {
       assert!(!keys.contains(&flag), "{flag} is the command's");
     }
     assert!(file["$defs"]["DeployAlerts"]["properties"].get("route").is_some());
+    assert!(file["$defs"].get("DeclaredSlo").is_some());
     let text = file.to_string();
     assert!(!text.contains("#/components/"), "every reference points into $defs");
     for reference in text.split("\"$ref\":\"#/$defs/").skip(1) {
@@ -851,5 +980,82 @@ timezone = "Europe/Berlin"
     std::fs::write(dir.join("ferricheck.toml"), &text).unwrap();
     assert_eq!(load(&dir.join("ferricheck.toml")).unwrap(), exported, "{text}");
     std::fs::remove_dir_all(dir).ok();
+  }
+
+  #[test]
+  fn slos_read_back_as_they_were() {
+    let dir = std::env::temp_dir().join(format!("ferricheck-slos-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+      dir.join("ferricheck.toml"),
+      r#"project = "web"
+
+[[check]]
+key = "api"
+name = "API"
+kind = "http"
+intervalSeconds = 60
+locations = ["office"]
+config = { url = "https://example.com/health" }
+
+[[slo]]
+name = "API Availability"
+description = "Core API uptime"
+sliKind = "availability"
+targetPct = 99.9
+windowDays = 30
+minRunsForAlert = 10
+enabled = true
+checks = ["api"]
+
+[[slo]]
+name = "Global Latency"
+sliKind = "latency_budget"
+latencyThresholdMs = 500
+targetPct = 99.5
+windowDays = 14
+minRunsForAlert = 20
+enabled = true
+"#,
+    )
+    .unwrap();
+    let body = load(&dir.join("ferricheck.toml")).unwrap();
+    assert_eq!(body["slos"][0]["name"], "API Availability");
+    assert_eq!(body["slos"][0]["checks"], serde_json::json!(["api"]));
+    assert_eq!(body["slos"][1]["sliKind"], "latency_budget");
+    assert_eq!(body["slos"][1]["latencyThresholdMs"], 500);
+    assert!(body.get("slo").is_none());
+
+    let text = to_toml(&body).unwrap();
+    assert!(text.contains("[[slo]]"), "{text}");
+    std::fs::write(dir.join("ferricheck.toml"), &text).unwrap();
+    assert_eq!(load(&dir.join("ferricheck.toml")).unwrap(), body, "{text}");
+    std::fs::remove_dir_all(dir).ok();
+  }
+
+  #[test]
+  fn build_change_event_payload_sets_defaults_and_revision() {
+    let default_payload = build_change_event_payload("web", Some("production"), None, None, 2, 1, 0);
+    assert_eq!(default_payload["kind"], "deploy");
+    assert_eq!(default_payload["source"], "ferricheck-deploy");
+    assert_eq!(default_payload["title"], "Deploy web (production)");
+    assert_eq!(default_payload["environment"], "production");
+    assert!(default_payload.get("version").is_none());
+    assert!(default_payload.get("commitSha").is_none());
+    assert_eq!(
+      default_payload["metadata"],
+      json!({ "created": 2, "updated": 1, "deleted": 0 })
+    );
+
+    let sha_payload = build_change_event_payload("web", None, Some("Release v2.4.0"), Some("a1b2c3d4e5f6"), 0, 3, 1);
+    assert_eq!(sha_payload["title"], "Release v2.4.0");
+    assert_eq!(sha_payload["version"], "a1b2c3d4e5f6");
+    assert_eq!(sha_payload["commitSha"], "a1b2c3d4e5f6");
+    assert!(sha_payload.get("environment").is_none());
+
+    let tag_payload = build_change_event_payload("web", None, None, Some("v2.4.0"), 1, 0, 0);
+    assert_eq!(tag_payload["title"], "Deploy web (v2.4.0)");
+    assert_eq!(tag_payload["version"], "v2.4.0");
+    assert!(tag_payload.get("commitSha").is_none());
   }
 }

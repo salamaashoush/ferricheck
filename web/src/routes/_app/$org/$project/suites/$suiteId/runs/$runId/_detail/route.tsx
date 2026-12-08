@@ -207,10 +207,13 @@ function SuiteRunDetail() {
   };
   const running = run.status === "running";
   const mayRun = run.can.includes("suites.run");
-  const exportUrl = (format: "junit" | "json" | "markdown" | "html") =>
+  const exportUrl = (format: "junit" | "json" | "markdown" | "html" | "ctrf" | "sarif") =>
     `/api/v1/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/suite-runs/${encodeURIComponent(runId)}/export?format=${format}`;
 
-  const downloadExport = async (format: "junit" | "json" | "html", ext: "xml" | "json" | "html") => {
+  const downloadExport = async (
+    format: "junit" | "json" | "html" | "ctrf" | "sarif",
+    ext: "xml" | "json" | "html" | "ctrf.json" | "sarif.json",
+  ) => {
     setExporting(true);
     try {
       const response = await fetch(exportUrl(format), {
@@ -340,6 +343,12 @@ function SuiteRunDetail() {
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void downloadExport("json", "json")}>
                   <FileJson /> Download JSON
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void downloadExport("ctrf", "ctrf.json")}>
+                  <FileJson /> Download CTRF JSON
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void downloadExport("sarif", "sarif.json")}>
+                  <FileCode2 /> Download SARIF v2.1
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void copyMarkdownExport()}>
                   <Copy /> Copy Markdown summary

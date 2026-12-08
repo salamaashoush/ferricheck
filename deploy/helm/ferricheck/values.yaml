@@ -31,6 +31,8 @@ secrets:
   # smtp://user:password@host:587?tls=required, needed unless email is off.
   smtpUrl: ""
   anthropicApiKey: ""
+  openaiApiKey: ""
+  bedrockBearerToken: ""
   awsAccessKeyId: ""
   awsSecretAccessKey: ""
   # The platform's own public locations, slug=key pairs separated by
@@ -48,18 +50,83 @@ secrets:
     databaseUrl: database-url
     smtpUrl: smtp-url
     anthropicApiKey: anthropic-api-key
+    openaiApiKey: openai-api-key
+    bedrockBearerToken: bedrock-bearer-token
     awsAccessKeyId: aws-access-key-id
     awsSecretAccessKey: aws-secret-access-key
     publicLocations: public-locations
     operatorApiKey: operator-api-key
+    otelHeaders: otel-headers
 
 storage:
   # s3://bucket/prefix, or file:///path on a volume every replica mounts.
+  # When storage.persistence.enabled is true and url is left empty, it defaults
+  # to file://<storage.persistence.mountPath>.
   url: s3://ferricheck/artifacts
   # S3-compatible endpoint (MinIO, R2); empty for AWS.
   endpoint: ""
   region: us-east-1
   allowHttp: false
+  # Use virtual-hosted-style S3 requests (AWS_VIRTUAL_HOSTED_STYLE_REQUEST).
+  virtualHostedStyle: false
+  # Optional PersistentVolumeClaim for file:// artifact storage in Kubernetes.
+  # Set storage.url to file://<mountPath> (or "") to store artifacts here.
+  persistence:
+    enabled: false
+    size: 10Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    mountPath: /var/lib/ferricheck/artifacts
+
+# Multi-provider BYOK AI settings for failure diagnosis and the built-in agent.
+# Credentials come from secrets.anthropicApiKey, secrets.openaiApiKey, or
+# secrets.bedrockBearerToken (or AWS IAM / SigV4).
+ai:
+  # Provider: anthropic, openai (OpenAI-compatible / Ollama / vLLM), or bedrock.
+  # Empty uses the server default (anthropic).
+  provider: ""
+  # Custom provider base URL (FERRICHECK_AI_BASE_URL), e.g. a gateway, Ollama,
+  # vLLM, or VPC endpoint.
+  baseUrl: ""
+  # Default model for diagnosis and one-shot calls (FERRICHECK_AI_MODEL).
+  model: ""
+  # Model for built-in agent conversations (FERRICHECK_AI_AGENT_MODEL).
+  agentModel: ""
+  # Model for fast triage and routing calls (FERRICHECK_AI_TRIAGE_MODEL).
+  triageModel: ""
+  # AWS region for Amazon Bedrock (FERRICHECK_AWS_REGION), independent of
+  # storage.region.
+  awsRegion: ""
+
+# OpenTelemetry OTLP trace export for the control plane and session gateway.
+otel:
+  # OTLP collector endpoint (OTEL_EXPORTER_OTLP_ENDPOINT).
+  endpoint: ""
+  # Comma-separated key=value OTLP headers (OTEL_EXPORTER_OTLP_HEADERS). Stored
+  # in the chart-managed Secret when set; with secrets.existingSecret, provide
+  # the key named by secrets.keys.otelHeaders.
+  headers: ""
+
+# Granular outbound SSRF egress policy for customer-supplied URLs (webhooks,
+# channels, secret stores, OIDC providers), enforced on controlPlane and gateway.
+egress:
+  # Allow outbound requests to private/loopback addresses
+  # (FERRICHECK_ALLOW_PRIVATE_EGRESS). Cloud metadata IPs stay denied unless
+  # allowMetadata is also true.
+  allowPrivate: false
+  # Specific private CIDRs or IPs allowed even when allowPrivate is false
+  # (FERRICHECK_EGRESS_ALLOW_CIDRS). Accepts a comma-separated string or list.
+  allowCidrs: ""
+  # Hostnames or *.suffix patterns allowed to resolve to private addresses
+  # (FERRICHECK_EGRESS_ALLOW_HOSTS). Accepts a comma-separated string or list.
+  allowHosts: ""
+  # CIDRs or IPs always refused, overriding allowPrivate/allowCidrs/allowHosts
+  # (FERRICHECK_EGRESS_DENY_CIDRS). Accepts a comma-separated string or list.
+  denyCidrs: ""
+  # Allow cloud instance metadata endpoints (169.254.169.254, etc.)
+  # (FERRICHECK_EGRESS_ALLOW_METADATA). Keep false in cloud environments.
+  allowMetadata: false
 
 # Verification, invitation and password reset emails and email alerts go
 # out through secrets.smtpUrl (FERRICHECK_EMAIL). `required` refuses to
@@ -95,6 +162,14 @@ controlPlane:
   tolerations: []
   affinity: {}
   podAnnotations: {}
+  # Optional embedded runner inside the control plane pod for single-node
+  # Kubernetes evaluation (recommended with controlPlane.replicas=1).
+  embeddedRunner:
+    enabled: false
+    concurrency: 8
+    browsers: 2
+  extraVolumes: []
+  extraVolumeMounts: []
 
 # Browser session traffic on pods of its own (`ferricheck-server gateway`) rather
 # than the control plane's replicas. Clients' connect URLs and runners'
@@ -220,6 +295,9 @@ runner:
     cooldownPeriod: 300
   # Seconds a runner finishes its jobs in once asked to stop.
   terminationGracePeriodSeconds: 600
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
 
 tunnel:
   enabled: false

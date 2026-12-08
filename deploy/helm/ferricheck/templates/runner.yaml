@@ -208,6 +208,9 @@ spec:
             # absent, and the garbage collector would delete every job pod at
             # once. A job pod a vanished runner left stops at its deadline.
             {{- end }}
+            {{- with .Values.runner.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           readinessProbe:
             httpGet: { path: /readyz, port: health }
             periodSeconds: 10
@@ -226,6 +229,9 @@ spec:
           volumeMounts:
             - { name: work, mountPath: {{ $root }} }
             - { name: tmp, mountPath: /tmp }
+            {{- with .Values.runner.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: work
           {{- if $useHostPath }}
@@ -235,6 +241,9 @@ spec:
           {{- end }}
         - name: tmp
           emptyDir: {}
+        {{- with .Values.runner.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- with .Values.runner.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

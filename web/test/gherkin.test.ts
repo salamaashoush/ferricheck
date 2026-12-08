@@ -145,4 +145,59 @@ describe("Gherkin autocompletion", () => {
     expect(result!.options.some((o) => o.label === "Scenario:")).toBe(true);
     expect(result!.options.some((o) => o.label === "Scenario Outline:")).toBe(true);
   });
+
+  test("covers all 17 built-in ferridriver-bdd step modules without duplicate labels", () => {
+    const labels = BDD_STEP_TEMPLATES.map((t) => t.label);
+    expect(new Set(labels).size).toBe(labels.length);
+
+    const expectedModules = [
+      "navigation",
+      "interaction",
+      "assertion",
+      "wait",
+      "api",
+      "cookie",
+      "dialog",
+      "emulation",
+      "file",
+      "frame",
+      "javascript",
+      "mouse",
+      "network",
+      "screenshot",
+      "storage",
+      "variable",
+      "window",
+    ] as const;
+
+    const coveredModules = new Set(BDD_STEP_TEMPLATES.map((t) => t.module));
+    for (const mod of expectedModules) {
+      expect(coveredModules.has(mod)).toBe(true);
+    }
+
+    const doc = "Feature: Full catalog\n  Scenario: Coverage\n    When I ";
+    const result = completeAt(doc, doc.length);
+    expect(result).not.toBeNull();
+
+    const expectedSteps: Record<string, string> = {
+      api: 'I send a GET request to "<url>"',
+      cookie: 'I set cookie "<name>" to "<value>"',
+      dialog: "I accept the dialog",
+      emulation: 'I set timezone to "<timezone>"',
+      file: 'I attach file "<path>" to "<selector>"',
+      frame: 'I switch to frame "<selector>"',
+      javascript: 'I evaluate "<expression>"',
+      mouse: "I click at position <x>,<y>",
+      network: 'I mock requests to "<pattern>" with JSON "<json>"',
+      screenshot: "I take a full page screenshot",
+      storage: 'I set local storage "<key>" to "<value>"',
+      variable: 'I set variable "<name>" to "<value>"',
+      window: "I open a new tab",
+    };
+
+    for (const [mod, stepLabel] of Object.entries(expectedSteps)) {
+      const match = result!.options.find((o) => o.label === stepLabel);
+      expect(match, `expected ${mod} step "${stepLabel}" in completions`).toBeDefined();
+    }
+  });
 });
