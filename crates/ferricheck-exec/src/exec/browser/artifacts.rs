@@ -83,10 +83,10 @@ pub(super) async fn assemble(
   }
 
   if capture.video.keeps(failed) {
-    keep_each(collected, "video", Kept::Video, &mut outcome.files);
+    keep_each(collected, &["video"], Kept::Video, &mut outcome.files);
   }
   let photographed =
-    capture.screenshot.keeps(failed) && keep_each(collected, SCREENSHOT, Kept::Screenshot, &mut outcome.files) > 0;
+    capture.screenshot.keeps(failed) && keep_each(collected, SCREENSHOTS, Kept::Screenshot, &mut outcome.files) > 0;
   if capture.har.keeps(failed) {
     keep_hars(collected, secrets, out, &mut outcome.files).await;
   }
@@ -168,9 +168,10 @@ fn recorded(collected: &[Collected], secrets: &Secrets) -> (Vec<ScriptMetric>, V
   (metrics, notes)
 }
 
-/// ferridriver's name for the screenshot it takes as a test ends, whatever
-/// the test's outcome.
-const SCREENSHOT: &str = "screenshot-on-failure";
+/// ferridriver's attachment names for the screenshot it takes as a test ends:
+/// `screenshot-on-failure` when a test fails, and `screenshot` when a passing
+/// test captures under `screenshot: "on"` (ferridriver 0.9+).
+const SCREENSHOTS: &[&str] = &["screenshot-on-failure", "screenshot"];
 
 /// What [`keep_each`] keeps of a test's attachments.
 #[derive(Clone, Copy)]
@@ -211,14 +212,19 @@ impl Kept {
   }
 }
 
-/// Each test's attachment called `attachment`, named `video.webm` when only
-/// one test has one and `video-2.webm` among several, for the attempt it
-/// came from. Returns how many it kept.
-fn keep_each(collected: &[Collected], attachment: &str, kept: Kept, files: &mut Vec<LocalFile>) -> usize {
+/// Each test's first attachment matching any name in `attachments`, named
+/// `video.webm` when only one test has one and `video-2.webm` among several,
+/// for the attempt it came from. Returns how many it kept.
+fn keep_each(collected: &[Collected], attachments: &[&str], kept: Kept, files: &mut Vec<LocalFile>) -> usize {
   let found: Vec<(usize, &Collected, &Attachment)> = collected
     .iter()
     .enumerate()
-    .filter_map(|(index, test)| test.attachment(attachment).map(|file| (index, test, file)))
+    .filter_map(|(index, test)| {
+      attachments
+        .iter()
+        .find_map(|name| test.attachment(name))
+        .map(|file| (index, test, file))
+    })
     .collect();
   let several = found.len() > 1;
   for (index, test, file) in &found {
