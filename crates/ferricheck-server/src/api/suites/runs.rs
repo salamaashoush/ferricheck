@@ -2895,13 +2895,15 @@ pub enum ExportFormat {
   Json,
   Markdown,
   Html,
+  Ctrf,
+  Sarif,
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct SuiteRunExportQuery {
-  /// Report format: `junit` (default), `json`, `markdown`, or `html`.
+  /// Report format: `junit` (default), `json`, `markdown`, `html`, `ctrf`, or `sarif`.
   #[serde(default)]
   #[param(inline)]
   pub format: ExportFormat,
@@ -3453,6 +3455,178 @@ fn format_html(summary: &SuiteRunSummary, tests: &[SuiteTest]) -> String {
   out
 }
 
+fn ctrf_test_item(test: &SuiteTest, status: &str, flaky: bool) -> Value {
+  let mut item = serde_json::Map::new();
+  item.insert("name".to_owned(), json!(test_display_name(test)));
+  item.insert("status".to_owned(), json!(status));
+  item.insert("duration".to_owned(), json!(test.duration_ms.unwrap_or(0).max(0)));
+  if !test.file.is_empty() {
+    item.insert("filePath".to_owned(), json!(test.file));
+  }
+  if let Some(line) = test.line.filter(|line| *line > 0) {
+    item.insert("line".to_owned(), json!(line));
+  }
+  if !test.config_project.is_empty() {
+    item.insert("suite".to_owned(), json!(test.config_project));
+  }
+  let retries = test.attempts.len().saturating_sub(1);
+  if retries > 0 {
+    item.insert("retries".to_owned(), json!(retries));
+  }
+  if flaky {
+    item.insert("flaky".to_owned(), json!(true));
+  }
+  if let Some(error) = test.error.as_deref().filter(|err| !err.trim().is_empty()) {
+    let headline = error.lines().next().unwrap_or(error);
+    item.insert("message".to_owned(), json!(headline));
+    if error.contains('\n') {
+      item.insert("trace".to_owned(), json!(error));
+    }
+  }
+  Value::Object(item)
+}
+
+fn format_ctrf(summary: &SuiteRunSummary, tests: &[SuiteTest]) -> Result<String, serde_json::Error> {
+  let start = summary.started_at.unwrap_or(summary.created_at).timestamp_millis();
+  let stop = summary
+    .finished_at
+    .map_or(start, |finished| finished.timestamp_millis().max(start));
+  let (mut passed, mut failed, mut skipped, mut pending, mut other) = (0usize, 0usize, 0usize, 0usize, 0usize);
+  let ctrf_tests: Vec<Value> = tests
+    .iter()
+    .map(|test| {
+      let (status, flaky) = match test.outcome.as_str() {
+        "passed" => {
+          passed += 1;
+          ("passed", false)
+        },
+        "flaky" => {
+          passed += 1;
+          ("passed", true)
+        },
+        "failed" => {
+          failed += 1;
+          ("failed", false)
+        },
+        "skipped" => {
+          skipped += 1;
+          ("skipped", false)
+        },
+        "pending" => {
+          pending += 1;
+          ("pending", false)
+        },
+        _ => {
+          other += 1;
+          ("other", false)
+        },
+      };
+      ctrf_test_item(test, status, flaky)
+    })
+    .collect();
+
+  let mut environment = serde_json::Map::new();
+  environment.insert("appName".to_owned(), json!(summary.suite.name));
+  environment.insert("browser".to_owned(), json!(summary.browser));
+  if let Some(branch) = summary.ci.branch.as_deref() {
+    environment.insert("branchName".to_owned(), json!(branch));
+  }
+  if let Some(commit) = summary.ci.commit.as_deref() {
+    environment.insert("commit".to_owned(), json!(commit));
+  }
+  if let Some(build_id) = summary.ci.build_id.as_deref() {
+    environment.insert("buildId".to_owned(), json!(build_id));
+  }
+
+  let report = json!({
+    "results": {
+      "tool": {
+        "name": "ferricheck",
+        "version": env!("CARGO_PKG_VERSION"),
+      },
+      "summary": {
+        "tests": tests.len(),
+        "passed": passed,
+        "failed": failed,
+        "skipped": skipped,
+        "pending": pending,
+        "other": other,
+        "start": start,
+        "stop": stop,
+      },
+      "environment": Value::Object(environment),
+      "tests": ctrf_tests,
+    }
+  });
+  serde_json::to_string_pretty(&report)
+}
+
+fn format_sarif(summary: &SuiteRunSummary, tests: &[SuiteTest]) -> Result<String, serde_json::Error> {
+  let results: Vec<Value> = tests
+    .iter()
+    .filter(|test| test.outcome == "failed")
+    .map(|test| {
+      let name = test_display_name(test);
+      let message = match test.error.as_deref().filter(|err| !err.trim().is_empty()) {
+        Some(error) => format!("{name}: {error}"),
+        None => format!("{name} failed"),
+      };
+      let mut entry = json!({
+        "ruleId": "test-failure",
+        "level": "error",
+        "message": { "text": message },
+        "partialFingerprints": {
+          "primaryLocationLineHash": test.stable_id,
+        },
+      });
+      let normalized_file = test.file.trim().replace('\\', "/");
+      if !normalized_file.is_empty() {
+        let mut physical = serde_json::Map::new();
+        physical.insert("artifactLocation".to_owned(), json!({ "uri": normalized_file }));
+        if let Some(line) = test.line.filter(|line| *line >= 1) {
+          physical.insert("region".to_owned(), json!({ "startLine": line }));
+        }
+        entry["locations"] = json!([{ "physicalLocation": Value::Object(physical) }]);
+      }
+      entry
+    })
+    .collect();
+
+  let report = json!({
+    "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+    "version": "2.1.0",
+    "runs": [
+      {
+        "tool": {
+          "driver": {
+            "name": "ferricheck",
+            "version": env!("CARGO_PKG_VERSION"),
+            "informationUri": "https://ferricheck.com",
+            "rules": [
+              {
+                "id": "test-failure",
+                "name": "TestFailure",
+                "shortDescription": { "text": "Automated test failed" },
+                "fullDescription": {
+                  "text": "An automated browser or synthetic test failed during a ferricheck suite run."
+                },
+                "defaultConfiguration": { "level": "error" },
+              }
+            ],
+          }
+        },
+        "invocations": [
+          {
+            "executionSuccessful": summary.status == "passed",
+          }
+        ],
+        "results": results,
+      }
+    ],
+  });
+  serde_json::to_string_pretty(&report)
+}
+
 const HTML_EXPORT_CSP: &str =
   "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
 
@@ -3483,6 +3657,16 @@ fn build_export_response(
       format!("inline; filename=\"suite-run-{id}.html\""),
       format_html(summary, tests),
     ),
+    ExportFormat::Ctrf => (
+      HeaderValue::from_static("application/json"),
+      format!("attachment; filename=\"suite-run-{id}.ctrf.json\""),
+      format_ctrf(summary, tests).map_err(anyhow::Error::from)?,
+    ),
+    ExportFormat::Sarif => (
+      HeaderValue::from_static("application/sarif+json"),
+      format!("attachment; filename=\"suite-run-{id}.sarif\""),
+      format_sarif(summary, tests).map_err(anyhow::Error::from)?,
+    ),
   };
   let disposition = HeaderValue::from_str(&disposition).map_err(anyhow::Error::from)?;
   let mut headers = HeaderMap::new();
@@ -3501,7 +3685,8 @@ fn build_export_response(
 /// Export a suite run report.
 ///
 /// Downloads a suite run's test outcomes as `JUnit` XML, JSON,
-/// GitHub-flavored Markdown, or a self-contained HTML report.
+/// GitHub-flavored Markdown, a self-contained HTML report, CTRF JSON, or
+/// SARIF v2.1.0 JSON.
 #[utoipa::path(get, path = "/api/v1/orgs/{org}/projects/{project}/suite-runs/{id}/export", tag = "suites",
   params(("org" = String, Path), ("project" = String, Path), ("id" = Uuid, Path), SuiteRunExportQuery),
   responses((status = 200, description = "Suite run report in the requested format", content_type = "application/xml")))]
@@ -3771,6 +3956,122 @@ mod tests {
       Some(&HeaderValue::from_static("nosniff"))
     );
     assert!(json_resp.headers().get(header::CONTENT_SECURITY_POLICY).is_none());
+  }
+
+  #[test]
+  fn ctrf_export_produces_valid_common_test_report_format() {
+    let summary = sample_summary();
+    let tests = sample_tests();
+    let raw = format_ctrf(&summary, &tests).unwrap();
+    let parsed: Value = serde_json::from_str(&raw).unwrap();
+
+    assert_eq!(parsed["results"]["tool"]["name"], "ferricheck");
+    assert_eq!(parsed["results"]["summary"]["tests"], 4);
+    assert_eq!(parsed["results"]["summary"]["passed"], 2);
+    assert_eq!(parsed["results"]["summary"]["failed"], 1);
+    assert_eq!(parsed["results"]["summary"]["skipped"], 1);
+    assert_eq!(parsed["results"]["summary"]["pending"], 0);
+    assert_eq!(parsed["results"]["summary"]["other"], 0);
+    assert!(
+      parsed["results"]["summary"]["stop"].as_i64().unwrap() > parsed["results"]["summary"]["start"].as_i64().unwrap()
+    );
+    assert_eq!(parsed["results"]["environment"]["branchName"], "main");
+
+    let items = parsed["results"]["tests"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[0]["name"], "auth › logs in");
+    assert_eq!(items[0]["status"], "passed");
+    assert_eq!(items[0]["duration"], 1234);
+    assert_eq!(items[0]["filePath"], "auth.spec.ts");
+    assert_eq!(items[0]["line"], 12);
+    assert_eq!(items[1]["status"], "failed");
+    assert_eq!(items[1]["message"], "Expected 'ok' & <200> | got \"500\"");
+    assert!(items[1]["trace"].as_str().unwrap().contains("stack line"));
+    assert_eq!(items[3]["status"], "passed");
+    assert_eq!(items[3]["flaky"], true);
+
+    let resp = build_export_response(Uuid::nil(), ExportFormat::Ctrf, &summary, &tests).unwrap();
+    assert_eq!(
+      resp.headers().get(header::CONTENT_TYPE),
+      Some(&HeaderValue::from_static("application/json"))
+    );
+    assert!(
+      resp
+        .headers()
+        .get(header::CONTENT_DISPOSITION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains(".ctrf.json")
+    );
+  }
+
+  #[test]
+  fn sarif_export_produces_valid_v210_code_scanning_report() {
+    let summary = sample_summary();
+    let tests = sample_tests();
+    let raw = format_sarif(&summary, &tests).unwrap();
+    let parsed: Value = serde_json::from_str(&raw).unwrap();
+
+    assert_eq!(parsed["version"], "2.1.0");
+    assert_eq!(parsed["$schema"], "https://json.schemastore.org/sarif-2.1.0.json");
+    let runs = parsed["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["tool"]["driver"]["name"], "ferricheck");
+    assert_eq!(runs[0]["tool"]["driver"]["rules"][0]["id"], "test-failure");
+    assert_eq!(runs[0]["invocations"][0]["executionSuccessful"], false);
+
+    let results = runs[0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["ruleId"], "test-failure");
+    assert_eq!(results[0]["level"], "error");
+    assert!(results[0]["message"]["text"].as_str().unwrap().contains("checkout ›"));
+    assert_eq!(
+      results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+      "checkout.spec.ts"
+    );
+    assert_eq!(
+      results[0]["locations"][0]["physicalLocation"]["region"]["startLine"],
+      40
+    );
+    assert_eq!(results[0]["partialFingerprints"]["primaryLocationLineHash"], "t-fail");
+
+    let resp = build_export_response(Uuid::nil(), ExportFormat::Sarif, &summary, &tests).unwrap();
+    assert_eq!(
+      resp.headers().get(header::CONTENT_TYPE),
+      Some(&HeaderValue::from_static("application/sarif+json"))
+    );
+    assert!(
+      resp
+        .headers()
+        .get(header::CONTENT_DISPOSITION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains(".sarif")
+    );
+
+    // Backslashes are normalized to forward slashes and empty files omit `locations`.
+    let mut edge_tests = sample_tests();
+    if let Some(failed) = edge_tests.iter_mut().find(|t| t.outcome == "failed") {
+      failed.file = r"e2e\win\checkout.spec.ts".to_owned();
+    }
+    let mut no_file = sample_tests().into_iter().find(|t| t.outcome == "failed").unwrap();
+    no_file.stable_id = "t-no-file".to_owned();
+    no_file.file = "   ".to_owned();
+    edge_tests.push(no_file);
+    let edge_raw = format_sarif(&summary, &edge_tests).unwrap();
+    let edge_parsed: Value = serde_json::from_str(&edge_raw).unwrap();
+    let edge_results = edge_parsed["runs"][0]["results"].as_array().unwrap();
+    assert_eq!(edge_results.len(), 2);
+    assert_eq!(
+      edge_results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+      "e2e/win/checkout.spec.ts"
+    );
+    assert!(
+      edge_results[1].get("locations").is_none(),
+      "empty file path must omit locations"
+    );
   }
 
   #[test]

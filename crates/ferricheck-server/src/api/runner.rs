@@ -2426,9 +2426,54 @@ async fn job_baselines(
   let Some((tests, browser, branch, default_branch)) = scope else {
     return Ok(Json(ferricheck_core::visual::BaselineSet::default()));
   };
-  let baselines =
+  let mut baselines =
     crate::engine::visual::baselines(&mut conn, &tests, &browser, platform, &branch, &default_branch).await?;
+  if !baselines.is_empty() {
+    #[derive(sqlx::FromRow)]
+    struct VisualMaskRow {
+      stable_id: String,
+      name: String,
+      regions: serde_json::Value,
+    }
+    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+    let mask_rows = sqlx::query_as::<_, VisualMaskRow>(
+      "SELECT t.stable_id, m.name, m.regions
+       FROM visual_masks m
+       JOIN tests t ON t.id = m.test_id
+       WHERE m.project_id = $1
+         AND m.test_id = ANY($2)
+         AND m.browser = CASE WHEN t.check_id IS NOT NULL
+                               AND t.config_project IN ('chromium', 'firefox', 'webkit', 'lightpanda')
+                              THEN t.config_project ELSE $3 END",
+    )
+    .bind(leased.project_id)
+    .bind(&tests)
+    .bind(&browser)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut masks_by_key: std::collections::HashMap<(String, String), Vec<ferricheck_core::visual::IgnoreRegion>> =
+      std::collections::HashMap::with_capacity(mask_rows.len());
+    for row in mask_rows {
+      if let Ok(regions) = serde_json::from_value::<Vec<ferricheck_core::visual::IgnoreRegion>>(row.regions)
+        && !regions.is_empty()
+      {
+        masks_by_key.insert((row.stable_id, row.name), regions);
+      }
+    }
+    attach_baseline_masks(&mut baselines, &masks_by_key);
+  }
   Ok(Json(ferricheck_core::visual::BaselineSet { baselines }))
+}
+
+fn attach_baseline_masks(
+  baselines: &mut [ferricheck_core::visual::BaselineFile],
+  masks_by_key: &std::collections::HashMap<(String, String), Vec<ferricheck_core::visual::IgnoreRegion>>,
+) {
+  for baseline in baselines {
+    if let Some(regions) = masks_by_key.get(&(baseline.stable_id.clone(), baseline.name.clone())) {
+      baseline.masks.clone_from(regions);
+    }
+  }
 }
 
 /// Which of a job's images its project lacks.
@@ -2466,7 +2511,9 @@ mod tests {
   use ferricheck_core::protocol::{CheckSpec, EnvVar, Task};
   use ferricheck_core::{CheckConfig, TlsOptions};
 
-  use super::{bot_auth_origins, is_https_signature_agent, is_job_token, normalize_trace_host_origin};
+  use super::{
+    attach_baseline_masks, bot_auth_origins, is_https_signature_agent, is_job_token, normalize_trace_host_origin,
+  };
 
   fn check_task(config: CheckConfig) -> Task {
     Task::Check {
@@ -2648,5 +2695,39 @@ mod tests {
       "http://localhost:3000/orgs/acme/projects/web/.well-known/http-message-signatures-directory"
     ));
     assert!(!is_https_signature_agent("http://monitor.example.com"));
+  }
+
+  #[test]
+  fn attach_baseline_masks_wires_matching_regions_by_stable_id_and_name() {
+    let mut baselines = vec![
+      ferricheck_core::visual::BaselineFile {
+        stable_id: "t-1".to_owned(),
+        name: "hero.png".to_owned(),
+        path: "a.spec.ts/hero.png".to_owned(),
+        digest: "abc".to_owned(),
+        size: 100,
+        masks: Vec::new(),
+      },
+      ferricheck_core::visual::BaselineFile {
+        stable_id: "t-2".to_owned(),
+        name: "footer.png".to_owned(),
+        path: "a.spec.ts/footer.png".to_owned(),
+        digest: "def".to_owned(),
+        size: 200,
+        masks: Vec::new(),
+      },
+    ];
+    let region = ferricheck_core::visual::IgnoreRegion {
+      x: 10,
+      y: 20,
+      width: 30,
+      height: 40,
+      reason: Some("clock".to_owned()),
+    };
+    let mut masks = std::collections::HashMap::new();
+    masks.insert(("t-1".to_owned(), "hero.png".to_owned()), vec![region.clone()]);
+    attach_baseline_masks(&mut baselines, &masks);
+    assert_eq!(baselines[0].masks, vec![region]);
+    assert_eq!(baselines[1].masks, Vec::new());
   }
 }

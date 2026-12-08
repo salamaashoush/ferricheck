@@ -13,6 +13,62 @@ use serde::{Deserialize, Serialize};
 /// The most masked selectors a check may carry.
 pub const MAX_MASKS: usize = 32;
 const MAX_SELECTOR: usize = 512;
+/// The most rectangular ignore regions a single visual snapshot may carry.
+pub const MAX_IGNORE_REGIONS: usize = 32;
+const MAX_IGNORE_REASON: usize = 200;
+
+/// A rectangular pixel region ignored during visual diff comparisons, in
+/// native image pixel coordinates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct IgnoreRegion {
+  pub x: u32,
+  pub y: u32,
+  pub width: u32,
+  pub height: u32,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub reason: Option<String>,
+}
+
+impl IgnoreRegion {
+  /// Validates dimensions and normalizes the optional reason text.
+  pub fn validate(&mut self, index: usize) -> Result<(), (String, String)> {
+    if self.width == 0 || self.height == 0 {
+      return Err((
+        format!("regions[{index}]"),
+        "width and height must both be greater than 0".to_owned(),
+      ));
+    }
+    if let Some(reason) = self.reason.take() {
+      let trimmed = reason.trim();
+      if !trimmed.is_empty() {
+        if trimmed.chars().count() > MAX_IGNORE_REASON {
+          return Err((
+            format!("regions[{index}].reason"),
+            format!("reason must be at most {MAX_IGNORE_REASON} characters"),
+          ));
+        }
+        self.reason = Some(trimmed.to_owned());
+      }
+    }
+    Ok(())
+  }
+}
+
+/// Validates and normalizes a snapshot's list of pixel ignore regions.
+pub fn validate_ignore_regions(regions: &mut [IgnoreRegion]) -> Result<(), (String, String)> {
+  if regions.len() > MAX_IGNORE_REGIONS {
+    return Err((
+      "regions".to_owned(),
+      format!("at most {MAX_IGNORE_REGIONS} ignore regions per snapshot"),
+    ));
+  }
+  for (index, region) in regions.iter_mut().enumerate() {
+    region.validate(index)?;
+  }
+  Ok(())
+}
 
 /// What a browser check does when a screenshot differs from its baseline.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +188,9 @@ pub struct BaselineFile {
   pub path: String,
   pub digest: String,
   pub size: u64,
+  /// Saved pixel ignore regions for this snapshot and browser.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub masks: Vec<IgnoreRegion>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -287,5 +346,75 @@ mod tests {
       back,
       serde_json::json!({ "name": "hero.png", "status": "new", "platform": "linux-x64", "failed": false })
     );
+  }
+
+  #[test]
+  fn ignore_regions_validate_dimensions_cap_and_reason() {
+    let mut regions = vec![IgnoreRegion {
+      x: 10,
+      y: 20,
+      width: 100,
+      height: 50,
+      reason: Some("  live clock  ".into()),
+    }];
+    validate_ignore_regions(&mut regions).unwrap();
+    assert_eq!(regions[0].reason.as_deref(), Some("live clock"));
+
+    let mut zero_width = vec![IgnoreRegion {
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 10,
+      reason: None,
+    }];
+    assert!(validate_ignore_regions(&mut zero_width).is_err());
+
+    let mut zero_height = vec![IgnoreRegion {
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 0,
+      reason: None,
+    }];
+    assert!(validate_ignore_regions(&mut zero_height).is_err());
+
+    let mut too_many = vec![
+      IgnoreRegion {
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        reason: None,
+      };
+      MAX_IGNORE_REGIONS + 1
+    ];
+    assert!(validate_ignore_regions(&mut too_many).is_err());
+  }
+
+  #[test]
+  fn baseline_file_omits_empty_masks_and_round_trips_regions() {
+    let entry = BaselineFile {
+      stable_id: "t-1".into(),
+      name: "hero.png".into(),
+      path: "hero.png".into(),
+      digest: "abc".into(),
+      size: 42,
+      masks: Vec::new(),
+    };
+    let json_empty = serde_json::to_value(&entry).unwrap();
+    assert!(json_empty.get("masks").is_none());
+
+    let mut with_masks = entry;
+    with_masks.masks.push(IgnoreRegion {
+      x: 12,
+      y: 34,
+      width: 56,
+      height: 78,
+      reason: Some("timestamp".into()),
+    });
+    let json_with = serde_json::to_value(&with_masks).unwrap();
+    assert_eq!(json_with["masks"][0]["width"], 56);
+    let decoded: BaselineFile = serde_json::from_value(json_with).unwrap();
+    assert_eq!(decoded, with_masks);
   }
 }
