@@ -209,7 +209,7 @@ jobs:
       - name: Pack web end-to-end results
         if: failure() && hashFiles('web/e2e/test-results/**') != ''
         run: tar -czf web-e2e-results.tgz -C web/e2e test-results
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() && hashFiles('web/e2e/test-results/**') != ''
         with:
           name: web-e2e-results
@@ -316,7 +316,7 @@ jobs:
           tags: ferricheck-web:ci
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends restic
       - run: sudo SMOKE_EVIDENCE="$RUNNER_TEMP/smoke-evidence" deploy/hetzner/smoke.sh ci
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: smoke-evidence
