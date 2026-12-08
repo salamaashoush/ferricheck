@@ -249,12 +249,21 @@ pub async fn incident_attached(tx: &mut Transaction<'_, Postgres>, incident: Uui
   Ok(())
 }
 
+/// Whether detaching an incident must start fresh escalation runs because no
+/// prior paused runs were resumed (e.g. the incident was auto-grouped on
+/// creation and never started paging) and the incident is still open.
+#[must_use]
+fn should_start_escalation_on_detach(resumed_rows: u64, status: Option<&str>, existing_runs: i64) -> bool {
+  resumed_rows == 0 && status == Some("open") && existing_runs == 0
+}
+
 /// Resumes the escalation attaching stopped, now the incident is its own
 /// again: a run of an incident still open pages the step it had reached,
-/// and goes on by its plan. One acknowledged or resolved in the meantime
-/// stays stopped, as acknowledging and resolving leave it.
+/// and goes on by its plan. If the incident was auto-grouped on creation and
+/// therefore never started escalation runs, starts them now if it is still
+/// open. One acknowledged or resolved in the meantime stays stopped.
 pub async fn incident_detached(tx: &mut Transaction<'_, Postgres>, incident: Uuid) -> sqlx::Result<()> {
-  sqlx::query!(
+  let resumed = sqlx::query!(
     r#"UPDATE escalation_runs e SET stopped_for = NULL,
          due_at = CASE WHEN i.status = 'open' THEN now() END
        FROM incidents i
@@ -263,6 +272,22 @@ pub async fn incident_detached(tx: &mut Transaction<'_, Postgres>, incident: Uui
   )
   .execute(&mut **tx)
   .await?;
+  if resumed.rows_affected() == 0 {
+    // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+    let row = sqlx::query_as::<_, (String, i64)>(
+      "SELECT i.status, (SELECT count(*) FROM escalation_runs e WHERE e.incident_id = i.id)
+       FROM incidents i
+       WHERE i.id = $1",
+    )
+    .bind(incident)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some((status, existing_runs)) = row
+      && should_start_escalation_on_detach(resumed.rows_affected(), Some(status.as_str()), existing_runs)
+    {
+      incident_opened(tx, incident).await?;
+    }
+  }
   Ok(())
 }
 
@@ -811,4 +836,19 @@ pub async fn escalate_due(state: &AppState) -> anyhow::Result<usize> {
   }
   tx.commit().await?;
   Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::should_start_escalation_on_detach;
+
+  #[test]
+  fn detach_starts_escalation_only_when_open_and_no_runs_resumed_or_present() {
+    assert!(should_start_escalation_on_detach(0, Some("open"), 0));
+    assert!(!should_start_escalation_on_detach(1, Some("open"), 1));
+    assert!(!should_start_escalation_on_detach(0, Some("open"), 1));
+    assert!(!should_start_escalation_on_detach(0, Some("acknowledged"), 0));
+    assert!(!should_start_escalation_on_detach(0, Some("resolved"), 0));
+    assert!(!should_start_escalation_on_detach(0, None, 0));
+  }
 }

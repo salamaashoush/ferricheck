@@ -401,7 +401,7 @@ pub async fn record_in(
     && streak.failures >= i32::from(check.failure_threshold)
     && quorum_reached(tx, &input, &check).await?
   {
-    outcome.opened_incident = open_or_extend(tx, &input, &check, run_id).await?;
+    outcome.opened_incident = Box::pin(open_or_extend(tx, &input, &check, run_id)).await?;
   } else if !status.is_failure() && streak.passes >= i32::from(check.recovery_threshold) {
     outcome.resolved_incident = recover(tx, &input, check.project_id, run_id).await?;
   }
@@ -1346,14 +1346,288 @@ async fn announce_run(
   crate::notify::emit(&mut **tx, input.org_id, event, data).await
 }
 
-/// Opens an incident, or adds this location to the open one. Returns the id
-/// only when this run opened it.
+#[derive(sqlx::FromRow)]
+struct ProjectIncidentPolicy {
+  reopen_cooldown_seconds: i32,
+  incident_grouping_window_seconds: i32,
+  now: DateTime<Utc>,
+}
+
+#[derive(sqlx::FromRow)]
+struct RecentResolvedIncident {
+  id: Uuid,
+  resolved_at: Option<DateTime<Utc>>,
+  resolution: Option<String>,
+}
+
+/// Candidate open top-level incident in the same project considered for
+/// automatic cascading-outage grouping.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub(crate) struct GroupingCandidate {
+  pub id: Uuid,
+  pub number: i32,
+  pub title: String,
+  pub opened_at: DateTime<Utc>,
+  pub parent_id: Option<Uuid>,
+  pub status: String,
+}
+
+/// Whether a recently resolved incident for the same check should be reopened
+/// instead of creating a duplicate incident (flapping protection). Only
+/// auto-resolved (`fixed`) incidents may be reopened; manually dismissed ones
+/// (`not_an_incident`, `wont_fix`) stay closed.
+#[must_use]
+pub(crate) fn should_reopen_for_cooldown(
+  resolved_at: Option<DateTime<Utc>>,
+  resolution: Option<&str>,
+  now: DateTime<Utc>,
+  cooldown_seconds: i32,
+) -> bool {
+  if cooldown_seconds <= 0 || resolution != Some("fixed") {
+    return false;
+  }
+  let Some(resolved_at) = resolved_at else {
+    return false;
+  };
+  let elapsed = now.signed_duration_since(resolved_at);
+  elapsed >= chrono::Duration::zero() && elapsed <= chrono::Duration::seconds(i64::from(cooldown_seconds))
+}
+
+/// Picks the earliest still-open top-level incident opened within
+/// `window_seconds` of `now` (excluding `self_id`) to act as parent for a
+/// cascading outage.
+#[must_use]
+pub(crate) fn select_grouping_parent(
+  candidates: &[GroupingCandidate],
+  self_id: Uuid,
+  now: DateTime<Utc>,
+  window_seconds: i32,
+) -> Option<&GroupingCandidate> {
+  if window_seconds <= 0 {
+    return None;
+  }
+  let window = chrono::Duration::seconds(i64::from(window_seconds));
+  candidates
+    .iter()
+    .filter(|candidate| {
+      candidate.id != self_id
+        && candidate.parent_id.is_none()
+        && matches!(candidate.status.as_str(), "open" | "acknowledged")
+        && now.signed_duration_since(candidate.opened_at) >= chrono::Duration::zero()
+        && now.signed_duration_since(candidate.opened_at) <= window
+    })
+    .min_by_key(|candidate| (candidate.opened_at, candidate.id))
+}
+
+async fn try_reopen_in_cooldown(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  check: &CheckFacts,
+  run_id: Uuid,
+  policy: &ProjectIncidentPolicy,
+) -> anyhow::Result<bool> {
+  if policy.reopen_cooldown_seconds <= 0 {
+    return Ok(false);
+  }
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let recent = sqlx::query_as::<_, RecentResolvedIncident>(
+    "SELECT id, resolved_at, resolution
+     FROM incidents
+     WHERE check_id = $1 AND status = 'resolved' AND resolved_at IS NOT NULL
+     ORDER BY resolved_at DESC, id DESC
+     LIMIT 1
+     FOR UPDATE",
+  )
+  .bind(input.check_id)
+  .fetch_optional(&mut **tx)
+  .await?;
+
+  let Some(recent) = recent else {
+    return Ok(false);
+  };
+  if !should_reopen_for_cooldown(
+    recent.resolved_at,
+    recent.resolution.as_deref(),
+    policy.now,
+    policy.reopen_cooldown_seconds,
+  ) {
+    return Ok(false);
+  }
+
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let reopened = sqlx::query_scalar::<_, Uuid>(
+    "UPDATE incidents
+     SET status = 'open',
+         acknowledged_at = NULL,
+         acknowledged_by = NULL,
+         resolved_at = NULL,
+         resolution = NULL,
+         last_run_id = $2,
+         failing_locations = CASE WHEN $3 = ANY(failing_locations) THEN failing_locations
+                                  ELSE array_append(failing_locations, $3) END
+     WHERE id = $1
+       AND status = 'resolved'
+       AND resolution = 'fixed'
+       AND NOT EXISTS (SELECT 1 FROM incidents o WHERE o.check_id = $4 AND o.status <> 'resolved')
+     RETURNING id",
+  )
+  .bind(recent.id)
+  .bind(run_id)
+  .bind(input.judged_location())
+  .bind(input.check_id)
+  .fetch_optional(&mut **tx)
+  .await?;
+
+  let Some(reopened_id) = reopened else {
+    return Ok(false);
+  };
+  let body = match input.report.error.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+    Some(err) => format!(
+      "Reopened within {}s cooldown: {}",
+      policy.reopen_cooldown_seconds,
+      first_line(err, 140)
+    ),
+    None => format!("Reopened within {}s cooldown", policy.reopen_cooldown_seconds),
+  };
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  sqlx::query("INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'reopened', $2, $3)")
+    .bind(reopened_id)
+    .bind(&body)
+    .bind(run_id)
+    .execute(&mut **tx)
+    .await?;
+  // Previous resolution deleted escalation_runs and sent a resolved alert;
+  // restart alerting/status automation unless an open parent already pages.
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let under_open_parent = sqlx::query_scalar::<_, bool>(
+    "SELECT EXISTS (
+       SELECT 1 FROM incidents c
+       JOIN incidents p ON p.id = c.parent_id
+       WHERE c.id = $1 AND p.status <> 'resolved'
+     )",
+  )
+  .bind(reopened_id)
+  .fetch_one(&mut **tx)
+  .await?;
+  if !under_open_parent {
+    alerts::incident_opened(tx, reopened_id).await?;
+  }
+  crate::api::status::automation::incident_opened(tx, reopened_id).await?;
+  publish(
+    &mut **tx,
+    input.org_id,
+    Some(check.project_id),
+    EventKind::IncidentUpdated,
+    json!({ "incidentId": reopened_id, "checkId": input.check_id, "reopened": true }),
+  )
+  .await?;
+  Ok(true)
+}
+
+async fn try_group_under_parent(
+  tx: &mut Transaction<'_, Postgres>,
+  input: &RunInput,
+  check: &CheckFacts,
+  incident: Uuid,
+  title: &str,
+  run_id: Uuid,
+  policy: &ProjectIncidentPolicy,
+) -> anyhow::Result<Option<Uuid>> {
+  if policy.incident_grouping_window_seconds <= 0 {
+    return Ok(None);
+  }
+  // Lock the candidate parent row FOR SHARE so a concurrent resolution cannot
+  // commit an open child attached to a resolved parent.
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let candidate = sqlx::query_as::<_, GroupingCandidate>(
+    "SELECT id, number, title, opened_at, parent_id, status
+     FROM incidents
+     WHERE project_id = $1
+       AND parent_id IS NULL
+       AND status IN ('open', 'acknowledged')
+       AND id <> $2
+       AND opened_at >= $3 - make_interval(secs => $4)
+     ORDER BY opened_at ASC, id ASC
+     LIMIT 1
+     FOR SHARE",
+  )
+  .bind(check.project_id)
+  .bind(incident)
+  .bind(policy.now)
+  .bind(f64::from(policy.incident_grouping_window_seconds))
+  .fetch_optional(&mut **tx)
+  .await?;
+
+  let Some(parent) = candidate.as_ref().and_then(|row| {
+    select_grouping_parent(
+      std::slice::from_ref(row),
+      incident,
+      policy.now,
+      policy.incident_grouping_window_seconds,
+    )
+  }) else {
+    return Ok(None);
+  };
+
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  sqlx::query("UPDATE incidents SET parent_id = $2 WHERE id = $1")
+    .bind(incident)
+    .bind(parent.id)
+    .execute(&mut **tx)
+    .await?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let child_number = sqlx::query_scalar::<_, i32>("SELECT number FROM incidents WHERE id = $1")
+    .bind(incident)
+    .fetch_one(&mut **tx)
+    .await?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  sqlx::query("INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'attached', $2, $3)")
+    .bind(incident)
+    .bind(format!("Auto-grouped under INC-{} {}", parent.number, parent.title))
+    .bind(run_id)
+    .execute(&mut **tx)
+    .await?;
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  sqlx::query("INSERT INTO incident_events (incident_id, kind, body, run_id) VALUES ($1, 'child_attached', $2, $3)")
+    .bind(parent.id)
+    .bind(format!("INC-{child_number} {title}"))
+    .bind(run_id)
+    .execute(&mut **tx)
+    .await?;
+  // Parent already pages for the outage; attach child and skip starting a
+  // duplicate escalation storm.
+  alerts::incident_attached(tx, incident, parent.id).await?;
+  publish(
+    &mut **tx,
+    input.org_id,
+    Some(check.project_id),
+    EventKind::IncidentUpdated,
+    json!({ "incidentId": parent.id, "attachedChildId": incident }),
+  )
+  .await?;
+  Ok(Some(parent.id))
+}
+
+/// Opens an incident, reopens a recently resolved one within the project's
+/// flapping cooldown, or adds this location to the open one. Returns the id
+/// only when this run opened a new incident.
 async fn open_or_extend(
   tx: &mut Transaction<'_, Postgres>,
   input: &RunInput,
   check: &CheckFacts,
   run_id: Uuid,
 ) -> anyhow::Result<Option<Uuid>> {
+  // Serialize per-check incident state transitions (extend / reopen / insert)
+  // using a transaction-scoped advisory lock rather than upgrading the check's
+  // FOR SHARE lock from `fetch_check_facts` to FOR UPDATE (which would deadlock
+  // two concurrent runs for the same check), preventing 23505 races on
+  // `incidents_one_open`.
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('incident-check:' || $1::text, 0))")
+    .bind(input.check_id)
+    .execute(&mut **tx)
+    .await?;
+
   let existing = sqlx::query!(
     r#"WITH current AS (
          SELECT id, ($3 = ANY(failing_locations)) AS already FROM incidents
@@ -1382,6 +1656,21 @@ async fn open_or_extend(
       .execute(&mut **tx)
       .await?;
     }
+    return Ok(None);
+  }
+
+  // Static SQL with bound parameters; kept non-macro for SQLX_OFFLINE until just prepare.
+  let policy = sqlx::query_as::<_, ProjectIncidentPolicy>(
+    "SELECT reopen_cooldown_seconds, incident_grouping_window_seconds, now() AS now
+     FROM projects WHERE id = $1",
+  )
+  .bind(check.project_id)
+  .fetch_optional(&mut **tx)
+  .await?;
+
+  if let Some(policy) = &policy
+    && try_reopen_in_cooldown(tx, input, check, run_id, policy).await?
+  {
     return Ok(None);
   }
 
@@ -1415,14 +1704,21 @@ async fn open_or_extend(
   )
   .execute(&mut **tx)
   .await?;
-  alerts::incident_opened(tx, incident).await?;
+
+  let grouped_parent = match &policy {
+    Some(policy) => try_group_under_parent(tx, input, check, incident, &title, run_id, policy).await?,
+    None => None,
+  };
+  if grouped_parent.is_none() {
+    alerts::incident_opened(tx, incident).await?;
+  }
   crate::api::status::automation::incident_opened(tx, incident).await?;
   publish(
     &mut **tx,
     input.org_id,
     Some(check.project_id),
     EventKind::IncidentOpened,
-    json!({ "incidentId": incident, "checkId": input.check_id }),
+    json!({ "incidentId": incident, "checkId": input.check_id, "parentId": grouped_parent }),
   )
   .await?;
   metrics::counter!("ferricheck_incidents_opened_total").increment(1);
@@ -1516,11 +1812,146 @@ fn first_line(text: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-  use super::first_line;
+  use chrono::{DateTime, Duration, Utc};
+  use uuid::Uuid;
+
+  use super::{GroupingCandidate, first_line, select_grouping_parent, should_reopen_for_cooldown};
 
   #[test]
   fn titles_take_the_first_meaningful_line() {
     assert_eq!(first_line("\n  boom\nstack", 10), "boom");
     assert_eq!(first_line("abcdef", 3), "abc…");
+  }
+
+  #[test]
+  fn reopen_cooldown_protects_against_flapping_only_within_window_and_only_for_fixed() {
+    let now = DateTime::parse_from_rfc3339("2026-12-08T12:00:00Z")
+      .unwrap()
+      .with_timezone(&Utc);
+    assert!(should_reopen_for_cooldown(
+      Some(now - Duration::seconds(120)),
+      Some("fixed"),
+      now,
+      300
+    ));
+    assert!(should_reopen_for_cooldown(
+      Some(now - Duration::seconds(300)),
+      Some("fixed"),
+      now,
+      300
+    ));
+    assert!(!should_reopen_for_cooldown(
+      Some(now - Duration::seconds(301)),
+      Some("fixed"),
+      now,
+      300
+    ));
+    assert!(!should_reopen_for_cooldown(
+      Some(now + Duration::seconds(5)),
+      Some("fixed"),
+      now,
+      300
+    ));
+    assert!(!should_reopen_for_cooldown(None, Some("fixed"), now, 300));
+    assert!(!should_reopen_for_cooldown(
+      Some(now - Duration::seconds(10)),
+      Some("fixed"),
+      now,
+      0
+    ));
+    assert!(!should_reopen_for_cooldown(
+      Some(now - Duration::seconds(10)),
+      Some("fixed"),
+      now,
+      -60
+    ));
+    // Manually dismissed incidents must never be auto-reopened.
+    assert!(!should_reopen_for_cooldown(
+      Some(now - Duration::seconds(10)),
+      Some("not_an_incident"),
+      now,
+      300
+    ));
+    assert!(!should_reopen_for_cooldown(
+      Some(now - Duration::seconds(10)),
+      Some("wont_fix"),
+      now,
+      300
+    ));
+    assert!(!should_reopen_for_cooldown(
+      Some(now - Duration::seconds(10)),
+      None,
+      now,
+      300
+    ));
+  }
+
+  #[test]
+  fn grouping_selects_earliest_open_top_level_parent_in_window() {
+    let now = DateTime::parse_from_rfc3339("2026-12-08T12:00:00Z")
+      .unwrap()
+      .with_timezone(&Utc);
+    let self_id = Uuid::from_u128(10);
+    let earliest_id = Uuid::from_u128(1);
+    let later_id = Uuid::from_u128(2);
+    let child_id = Uuid::from_u128(3);
+    let resolved_id = Uuid::from_u128(4);
+    let old_id = Uuid::from_u128(5);
+
+    let candidates = vec![
+      GroupingCandidate {
+        id: old_id,
+        number: 1,
+        title: "Old outage".to_owned(),
+        opened_at: now - Duration::seconds(600),
+        parent_id: None,
+        status: "open".to_owned(),
+      },
+      GroupingCandidate {
+        id: resolved_id,
+        number: 2,
+        title: "Resolved outage".to_owned(),
+        opened_at: now - Duration::seconds(250),
+        parent_id: None,
+        status: "resolved".to_owned(),
+      },
+      GroupingCandidate {
+        id: child_id,
+        number: 3,
+        title: "Already attached child".to_owned(),
+        opened_at: now - Duration::seconds(240),
+        parent_id: Some(earliest_id),
+        status: "open".to_owned(),
+      },
+      GroupingCandidate {
+        id: later_id,
+        number: 5,
+        title: "Second failing check".to_owned(),
+        opened_at: now - Duration::seconds(60),
+        parent_id: None,
+        status: "open".to_owned(),
+      },
+      GroupingCandidate {
+        id: earliest_id,
+        number: 4,
+        title: "Primary outage".to_owned(),
+        opened_at: now - Duration::seconds(180),
+        parent_id: None,
+        status: "acknowledged".to_owned(),
+      },
+      GroupingCandidate {
+        id: self_id,
+        number: 6,
+        title: "Self".to_owned(),
+        opened_at: now - Duration::seconds(200),
+        parent_id: None,
+        status: "open".to_owned(),
+      },
+    ];
+
+    let picked = select_grouping_parent(&candidates, self_id, now, 300).unwrap();
+    assert_eq!(picked.id, earliest_id);
+    assert_eq!(select_grouping_parent(&candidates, self_id, now, 0), None);
+    assert_eq!(select_grouping_parent(&candidates, self_id, now, 30), None);
   }
 }
