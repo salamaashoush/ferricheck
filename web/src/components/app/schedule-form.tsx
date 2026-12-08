@@ -400,8 +400,9 @@ export function ScheduleForm({
                       <form.Field name={`layers[${index}].restricted`}>
                         {(restricted) => (
                           <div className="flex flex-col gap-3">
-                            <label className="flex items-center gap-3 type-body">
+                            <label htmlFor={`layer-${index}-restricted`} className="flex items-center gap-3 type-body">
                               <Switch
+                                id={`layer-${index}-restricted`}
                                 checked={restricted.state.value}
                                 onCheckedChange={(on) => {
                                   restricted.handleChange(on);

@@ -12,8 +12,8 @@ async function project(page: Page, org: string, name: string, defaultAccess = "m
   return (await created.json()) as Project;
 }
 
-async function check(page: Page, org: string, project: Project, name: string): Promise<string> {
-  const created = await page.request.post(`/api/v1/orgs/${org}/projects/${project.slug}/checks`, {
+async function check(page: Page, org: string, target: Project, name: string): Promise<string> {
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects/${target.slug}/checks`, {
     headers: origin(page),
     data: { name, kind: "heartbeat", config: { periodSeconds: 3600 }, intervalSeconds: 60 },
   });

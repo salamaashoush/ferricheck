@@ -104,20 +104,19 @@ test("an incident is renamed from its menu and the list shows its number and tit
 test("an incident is attached to the outage it is part of, and detached again", async ({ page }) => {
   const org = await signUp(page, "Attach");
   // Two steps, so attaching stops one still to come and detaching resumes it.
-  const lines = [];
-  for (const name of ["First line", "Second line"]) {
-    lines.push(
-      await send(page, "post", `/api/v1/orgs/${org}/channels`, {
-        name,
-        config: { kind: "webhook", url: "https://example.com/hook" },
-      }),
-    );
-  }
+  const firstLine = await send<{ id: string }>(page, "post", `/api/v1/orgs/${org}/channels`, {
+    name: "First line",
+    config: { kind: "webhook", url: "https://example.com/hook" },
+  });
+  const secondLine = await send<{ id: string }>(page, "post", `/api/v1/orgs/${org}/channels`, {
+    name: "Second line",
+    config: { kind: "webhook", url: "https://example.com/hook" },
+  });
   const policy = await send(page, "post", `/api/v1/orgs/${org}/escalation-policies`, {
     name: "Payments on call",
     steps: [
-      { delayMinutes: 0, targets: [{ channel: lines[0].id }] },
-      { delayMinutes: 10, targets: [{ channel: lines[1].id }] },
+      { delayMinutes: 0, targets: [{ channel: firstLine.id }] },
+      { delayMinutes: 10, targets: [{ channel: secondLine.id }] },
     ],
   });
   await send(page, "post", `/api/v1/orgs/${org}/alert-routes`, { policyId: policy.id, events: ["opened"] });

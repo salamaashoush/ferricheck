@@ -9,15 +9,17 @@ export type Schemas = components["schemas"];
 
 /** Thrown for any non-2xx answer; `code` is the API's stable error code. */
 export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    /** The input field at fault (`config.url`), when the API names one. */
-    readonly field?: string,
-  ) {
+  readonly status: number;
+  readonly code: string;
+  /** The input field at fault (`config.url`), when the API names one. */
+  readonly field?: string;
+
+  constructor(status: number, code: string, message: string, field?: string) {
     super(message);
     this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.field = field;
   }
 }
 

@@ -359,7 +359,7 @@ export function docs(): Plugin {
   let root = "";
   let web = "";
   let built: { pages: Compiled[]; references: References } | undefined;
-  const docs = () => (built ??= buildDocs(root, web));
+  const loadDocs = () => (built ??= buildDocs(root, web));
   return {
     name: "ferricheck-docs",
     configResolved(resolved) {
@@ -369,7 +369,7 @@ export function docs(): Plugin {
     buildStart() {
       built = undefined;
       try {
-        docs();
+        loadDocs();
       } catch (error) {
         if (error instanceof DocsError) this.error(error.message);
         throw error;
@@ -380,16 +380,18 @@ export function docs(): Plugin {
     },
     load(id) {
       if (!id.startsWith("\0virtual:docs")) return undefined;
-      const { pages: all, references } = docs();
+      const { pages: all, references } = loadDocs();
       const name = id.slice(1);
       if (name === INDEX) {
         const written = all.filter((page) => !references.pages.some((generated) => generated.path === page.path));
-        const summaries: DocsSummary[] = [...written, ...references.pages].map(({ path, title, group, summary }) => ({
-          path,
-          title,
-          group,
-          summary,
-        }));
+        const summaries: DocsSummary[] = [...written, ...references.pages].map(
+          ({ path: pagePath, title, group, summary }) => ({
+            path: pagePath,
+            title,
+            group,
+            summary,
+          }),
+        );
         const loaders = all
           .map((page) => `  ${JSON.stringify(page.path)}: () => import(${JSON.stringify(`${PAGE}${page.path}`)}),`)
           .join("\n");

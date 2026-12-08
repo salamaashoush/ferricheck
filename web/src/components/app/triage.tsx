@@ -219,9 +219,8 @@ export function TriageBadge({
       {note && (
         <Tooltip>
           <TooltipTrigger asChild>
-            <span
-              tabIndex={0}
-              role="note"
+            <button
+              type="button"
               aria-label="Triage note"
               onClick={(event) => event.stopPropagation()}
               className={cn(
@@ -230,7 +229,7 @@ export function TriageBadge({
               )}
             >
               <MessageSquareText className="size-3" aria-hidden />
-            </span>
+            </button>
           </TooltipTrigger>
           <TooltipContent className="max-w-xs break-words whitespace-pre-wrap">{note}</TooltipContent>
         </Tooltip>
@@ -298,10 +297,9 @@ export function TriageEditor({
       );
       onSaved?.(res.triage ?? null);
     },
-    onError: (error) => {
-      void import("#/api/client").then(({ errorMessage }) => {
-        toast.error(errorMessage(error));
-      });
+    onError: async (error) => {
+      const { errorMessage } = await import("#/api/client");
+      toast.error(errorMessage(error));
     },
   });
 

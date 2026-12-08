@@ -200,7 +200,9 @@ export function CodeEditor({
   );
   // Handlers change identity every render; the editor reads the latest.
   const handlers = useRef({ onChange, onRun });
-  handlers.current = { onChange, onRun };
+  useEffect(() => {
+    handlers.current = { onChange, onRun };
+  });
 
   const attributes = useMemo(() => {
     const attrs: Record<string, string> = { "aria-multiline": "true" };
@@ -211,14 +213,18 @@ export function CodeEditor({
     return EditorView.contentAttributes.of(attrs);
   }, [id, ariaLabel, ariaDescribedBy, ariaInvalid]);
 
+  // Initial options captured once for the mount effect; subsequent effects reconfigure compartments in place.
+  const initialConfig = useRef({ value, showLineNumbers, placeholder, language, readOnly, extensions, attributes });
+
   useEffect(() => {
     if (!host.current) return;
+    const initial = initialConfig.current;
     const created = new EditorView({
       parent: host.current,
       state: EditorState.create({
-        doc: value,
+        doc: initial.value,
         extensions: [
-          showLineNumbers ? [lineNumbers(), highlightActiveLineGutter(), foldGutter()] : [],
+          initial.showLineNumbers ? [lineNumbers(), highlightActiveLineGutter(), foldGutter()] : [],
           history(),
           drawSelection(),
           dropCursor(),
@@ -251,13 +257,16 @@ export function CodeEditor({
             ...completionKeymap,
             indentWithTab,
           ]),
-          placeholder ? placeholderText(placeholder) : [],
+          initial.placeholder ? placeholderText(initial.placeholder) : [],
           editorTheme,
-          compartments.language.of(languageSupport(language)),
+          compartments.language.of(languageSupport(initial.language)),
           compartments.completion.of([]),
-          compartments.readOnly.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
-          compartments.extra.of(extensions),
-          compartments.attributes.of(attributes),
+          compartments.readOnly.of([
+            EditorState.readOnly.of(initial.readOnly),
+            EditorView.editable.of(!initial.readOnly),
+          ]),
+          compartments.extra.of(initial.extensions),
+          compartments.attributes.of(initial.attributes),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) handlers.current.onChange?.(update.state.doc.toString());
           }),
@@ -270,8 +279,7 @@ export function CodeEditor({
       created.destroy();
       view.current = null;
     };
-    // Built once; the effects below reconfigure it in place.
-  }, []);
+  }, [compartments]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: compartments.language.reconfigure(languageSupport(language)) });

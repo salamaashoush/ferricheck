@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Plus } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { jobNetworkQuery } from "#/api/queries";
 import type { Job } from "#/api/queries";
 import type { Assertion } from "#/components/app/check-form/values";
@@ -46,7 +46,7 @@ function suggestions(report: Full, existing: Assertion[]): { label: string; asse
   });
   const type = contentTypeOf(response.headers);
   if (type) {
-    const essence = type.split(";")[0].trim();
+    const essence = (type.split(";")[0] ?? "").trim();
     found.push({
       label: `Content-Type contains ${essence}`,
       assertion: { source: "header", property: "content-type", comparison: "contains", target: essence },
@@ -147,7 +147,7 @@ function BrowserResult({
 }) {
   const hasLog = report.artifacts.some((a) => a.name === "detail.json.gz");
   const { data: network } = useQuery({ ...jobNetworkQuery(org, project, job), enabled: hasLog });
-  const steps = report.detail.steps ?? [];
+  const steps = useMemo(() => report.detail.steps ?? [], [report.detail.steps]);
   const frames = network?.frames ?? [];
   const failing = steps.find((s) => s.status !== "passed");
   const [open, setOpen] = useState<string | undefined>(failing?.id);

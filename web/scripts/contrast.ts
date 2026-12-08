@@ -14,14 +14,18 @@ function block(selector: string): Map<string, string> {
   const start = css.indexOf(`${selector} {`);
   if (start < 0) throw new Error(`no ${selector} block in styles.css`);
   const body = css.slice(start, css.indexOf("\n}", start));
-  return new Map([...body.matchAll(/--([\w-]+):\s*(oklch\([^)]*\))/g)].map((m) => [m[1], m[2]]));
+  return new Map(
+    [...body.matchAll(/--([\w-]+):\s*(oklch\([^)]*\))/g)].flatMap((m) => (m[1] && m[2] ? [[m[1], m[2]] as const] : [])),
+  );
 }
 
 // OKLCH to linear sRGB, clipped to the gamut the way browsers render it.
 function linear(value: string): Rgb {
   const m = value.match(/oklch\(([\d.]+)\s+([\d.]+)\s+([\d.]+)\)/);
   if (!m) throw new Error(`cannot parse ${value}`);
-  const [L, C, h] = m.slice(1).map(Number);
+  const L = Number(m[1]);
+  const C = Number(m[2]);
+  const h = Number(m[3]);
   const a = C * Math.cos((h * Math.PI) / 180);
   const b = C * Math.sin((h * Math.PI) / 180);
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
@@ -39,15 +43,17 @@ const encode = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.
 const decode = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 
 // Browsers blend alpha in gamma-encoded sRGB.
-function over(fg: Rgb, bg: Rgb, alpha: number): Rgb {
-  return fg.map((c, i) => decode(alpha * encode(c) + (1 - alpha) * encode(bg[i]))) as Rgb;
+function over([fr, fg, fb]: Rgb, [br, bg, bb]: Rgb, alpha: number): Rgb {
+  const blend = (f: number, b: number) => decode(alpha * encode(f) + (1 - alpha) * encode(b));
+  return [blend(fr, br), blend(fg, bg), blend(fb, bb)];
 }
 
 const luminance = ([r, g, b]: Rgb) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
 function ratio(a: Rgb, b: Rgb): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
 // [foreground, background, minimum, alpha of the foreground]

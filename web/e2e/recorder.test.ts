@@ -73,13 +73,15 @@ test("the live view keeps a still page's picture across a tab and back", async (
   const locations = (
     (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
   ).items;
+  const location = locations[0];
+  if (!location) throw new Error("expected at least one location");
   let id = "";
   await expect
     .poll(
       async () => {
         const opened = await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions`, {
           headers: origin(page),
-          data: { locationId: locations[0].id, url: target, recorder: true },
+          data: { locationId: location.id, url: target, recorder: true },
         });
         if (opened.status() === 201) id = ((await opened.json()) as { id: string }).id;
         return opened.status();
@@ -104,12 +106,15 @@ async function painted(screen: Locator): Promise<boolean> {
     const target = canvas as HTMLCanvasElement;
     if (!target.width || !target.height) return false;
     const { data } = target.getContext("2d")!.getImageData(0, 0, target.width, target.height);
-    const [r, g, b] = [data[0], data[1], data[2]];
+    const r = data[0] ?? 0;
+    const g = data[1] ?? 0;
+    const b = data[2] ?? 0;
     let differing = 0;
     let sampled = 0;
     for (let i = 0; i < data.length; i += 4 * 97) {
       sampled++;
-      if (Math.abs(data[i] - r) + Math.abs(data[i + 1] - g) + Math.abs(data[i + 2] - b) > 48) differing++;
+      if (Math.abs((data[i] ?? 0) - r) + Math.abs((data[i + 1] ?? 0) - g) + Math.abs((data[i + 2] ?? 0) - b) > 48)
+        differing++;
     }
     return differing > sampled / 50;
   });
@@ -129,13 +134,15 @@ test("a password typed while recording stays out of the check, which reads it as
   const locations = (
     (await (await page.request.get(`/api/v1/orgs/${org}/locations`)).json()) as { items: { id: string }[] }
   ).items;
+  const location = locations[0];
+  if (!location) throw new Error("expected at least one location");
   let id = "";
   await expect
     .poll(
       async () => {
         const opened = await page.request.post(`/api/v1/orgs/${org}/projects/web/sessions`, {
           headers: origin(page),
-          data: { locationId: locations[0].id, url: target, recorder: true, viewport: { width: 1280, height: 720 } },
+          data: { locationId: location.id, url: target, recorder: true, viewport: { width: 1280, height: 720 } },
         });
         if (opened.status() === 201) id = ((await opened.json()) as { id: string }).id;
         return opened.status();

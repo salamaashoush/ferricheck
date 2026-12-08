@@ -362,7 +362,7 @@ function Browser({ org, project, run }: { org: string; project: string; run: Run
   );
 }
 
-const LANGUAGE: Record<string, "typescript" | "json"> = { script: "typescript" };
+const LANGUAGE = { script: "typescript" } as const;
 
 /** One proposal: what it changes, with a diff for a check, and the decision. */
 function Proposal({ org, project, run, action }: { org: string; project: string; run: Run; action: Action }) {

@@ -158,7 +158,7 @@ test("at 1280px every docs sidebar label fits, the current page's included", asy
       ),
     )) as { text: string; current: boolean; cut: boolean }[];
     expect(labels.length, path).toBe(docsEntries().length);
-    for (const label of labels.filter((label) => label.cut)) {
+    for (const label of labels.filter((entry) => entry.cut)) {
       cut.add(label.current ? `${label.text} (current)` : label.text);
     }
   }
@@ -176,9 +176,9 @@ for (const width of [1280, 2560]) {
         await open(page, path);
         const box = (await page.evaluate(() => {
           const main = document.getElementById("main")!.getBoundingClientRect();
-          const box = document.querySelector("[data-page]")!;
-          const rect = box.getBoundingClientRect();
-          const style = getComputedStyle(box);
+          const pageEl = document.querySelector("[data-page]")!;
+          const rect = pageEl.getBoundingClientRect();
+          const style = getComputedStyle(pageEl);
           const h1 = document.querySelector("h1")!.getBoundingClientRect();
           // The index, or a reference's second pane, ends at the box's end edge.
           const index = (

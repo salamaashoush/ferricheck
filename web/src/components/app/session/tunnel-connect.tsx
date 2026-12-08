@@ -812,7 +812,7 @@ export function LiveTunnelPopover({
       return attached && attached.agentsOnline === 0 ? 3000 : false;
     },
   });
-  const tunnels = tunnelsResult.data ?? [];
+  const tunnels = useMemo(() => tunnelsResult.data ?? [], [tunnelsResult.data]);
   const openTunnels = useMemo(() => tunnels.filter((t) => !t.closedAt), [tunnels]);
 
   const { data: projects } = useQuery(projectsQuery(org));

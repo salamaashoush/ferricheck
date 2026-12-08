@@ -135,7 +135,7 @@ export function Body({ body, contentType, highlight }: { body: string; contentTy
 }
 
 export function contentTypeOf(headers: string[][]): string | undefined {
-  return headers.find(([name]) => name.toLowerCase() === "content-type")?.[1];
+  return headers.find(([name]) => name?.toLowerCase() === "content-type")?.[1];
 }
 
 /** What was sent and what came back, side by side where there is room. */
@@ -215,13 +215,16 @@ export function HopChain({ hops, reference }: { hops: HttpHop[]; reference?: { l
     hops.reduce((sum, hop) => sum + hop.timings.totalMs, 0),
     ...(reference ?? []).map((r) => r.ms),
   );
+  const rows: { hop: HttpHop; left: number }[] = [];
   let offset = 0;
+  for (const hop of hops) {
+    rows.push({ hop, left: offset });
+    offset += hop.timings.totalMs;
+  }
   return (
     <Panel className="divide-y">
-      {hops.map((hop, i) => {
-        const left = offset;
+      {rows.map(({ hop, left }, i) => {
         const hopTotal = Math.max(hop.timings.totalMs, 1);
-        offset += hop.timings.totalMs;
         const failed = hop.status == null || hop.status >= 400;
         return (
           <div key={i} className="grid grid-cols-1 gap-2 px-4 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:gap-6">

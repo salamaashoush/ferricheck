@@ -323,8 +323,8 @@ export function buildCheckInputFromProbe(
 
 /** Extracts a concise issuer name (`CN` or `O`) from an X.509 subject/issuer string. */
 export function extractCertIssuer(issuer: string): string {
-  const cn = /(?:^|,\s*)CN=([^,]+)/i.exec(issuer)?.[1]?.trim();
-  if (cn) return cn;
+  const commonName = /(?:^|,\s*)CN=([^,]+)/i.exec(issuer)?.[1]?.trim();
+  if (commonName) return commonName;
   const org = /(?:^|,\s*)O=([^,]+)/i.exec(issuer)?.[1]?.trim();
   if (org) return org;
   return issuer.trim() || "Unknown issuer";
@@ -651,7 +651,7 @@ export function UrlProbeDialog({
     ...projectLocationsQuery(org, project),
     enabled: open && Boolean(org && project),
   });
-  const locations = locationsQuery.data ?? [];
+  const locations = useMemo(() => locationsQuery.data ?? [], [locationsQuery.data]);
   const defaultLocation = useMemo(
     () => locations.find((l) => l.status === "online")?.id ?? locations[0]?.id ?? "",
     [locations],
@@ -729,15 +729,25 @@ export function UrlProbeDialog({
   }, [open, initial]);
 
   // Auto-check passing probes as they complete unless the user already toggled that card.
+  const httpStatus = jobsByKey.http?.result?.status;
+  const performanceStatus = jobsByKey.performance?.result?.status;
+  const accessibilityStatus = jobsByKey.accessibility?.result?.status;
+  const sslStatus = jobsByKey.ssl?.result?.status;
   useEffect(() => {
+    const statuses: Record<ProbeKey, string | undefined> = {
+      http: httpStatus,
+      performance: performanceStatus,
+      accessibility: accessibilityStatus,
+      ssl: sslStatus,
+    };
     setSelected((prev) => {
       let changed = false;
       const next = { ...prev };
       for (const key of PROBE_KEYS) {
         if (touchedSelection[key]) continue;
-        const result = jobsByKey[key]?.result;
-        if (!result) continue;
-        const passed = result.status === "passed" || result.status === "degraded";
+        const status = statuses[key];
+        if (!status) continue;
+        const passed = status === "passed" || status === "degraded";
         if (next[key] !== passed) {
           next[key] = passed;
           changed = true;
@@ -745,13 +755,7 @@ export function UrlProbeDialog({
       }
       return changed ? next : prev;
     });
-  }, [
-    jobsByKey.http?.result?.status,
-    jobsByKey.performance?.result?.status,
-    jobsByKey.accessibility?.result?.status,
-    jobsByKey.ssl?.result?.status,
-    touchedSelection,
-  ]);
+  }, [httpStatus, performanceStatus, accessibilityStatus, sslStatus, touchedSelection]);
 
   const runProbes = useCallback(
     async (rawUrl: string, targetLocation: string) => {

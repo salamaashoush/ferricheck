@@ -427,7 +427,7 @@ export function PolicyForm({
           </FieldLegend>
           <datalist id={claims}>
             {(preset?.claims ?? []).map((claim) => (
-              <option key={claim} value={claim} />
+              <option key={claim} value={claim} aria-label={claim} />
             ))}
           </datalist>
           <div className="flex flex-col gap-2">

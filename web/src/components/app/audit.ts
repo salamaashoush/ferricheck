@@ -287,7 +287,7 @@ type TargetRoute = { to: string; params: Record<string, string>; search?: Record
 
 function targetRoute(entry: AuditEntry): TargetRoute | undefined {
   if (!isId(entry.target) || entry.action.endsWith(".deleted") || NOT_THE_RECORD.has(entry.action)) return undefined;
-  const [prefix] = entry.action.split(".", 1);
+  const prefix = entry.action.split(".", 1)[0] ?? "";
   const id = entry.target;
   const project = entry.projectSlug;
   if (project) {
@@ -464,7 +464,7 @@ export function useTargetNames(org: string, entries: AuditEntry[]): (entry: Audi
   const singles = [
     ...new Map(
       ids.flatMap((entry) => {
-        const prefix = entry.action.split(".", 1)[0];
+        const prefix = entry.action.split(".", 1)[0] ?? "";
         const query = singleQuery(org, entry.projectSlug, prefix, entry.target);
         return query ? [[`${prefix}:${entry.target}`, query] as const] : [];
       }),
@@ -489,7 +489,7 @@ export function useTargetNames(org: string, entries: AuditEntry[]): (entry: Audi
     const recorded = targetName(entry);
     const route = targetRoute(entry);
     if (!isId(entry.target) || NOT_THE_RECORD.has(entry.action)) return { label: recorded, gone: false, route };
-    const prefix = entry.action.split(".", 1)[0];
+    const prefix = entry.action.split(".", 1)[0] ?? "";
     const deleted = `Deleted ${NOUN[prefix] ?? prefix.replaceAll("_", " ")}`;
     let current: string | undefined;
     let gone = entry.action.endsWith(".deleted");

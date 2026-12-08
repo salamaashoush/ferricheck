@@ -9,12 +9,12 @@ import { PageSkeleton } from "#/components/app/skeletons";
 import { useServerMeta } from "#/lib/meta";
 
 export const Route = createFileRoute("/_app/$org/settings/ai")({
-  loader: ({ context, params }) =>
-    context.queryClient.ensureQueryData(orgQuery(params.org)).then(async (organization) => {
-      if (organization.can.includes("billing.manage")) {
-        await context.queryClient.ensureQueryData(aiProviderQuery(params.org));
-      }
-    }),
+  loader: async ({ context, params }) => {
+    const organization = await context.queryClient.ensureQueryData(orgQuery(params.org));
+    if (organization.can.includes("billing.manage")) {
+      await context.queryClient.ensureQueryData(aiProviderQuery(params.org));
+    }
+  },
   staticData: { crumb: "AI" },
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: AiSettings,

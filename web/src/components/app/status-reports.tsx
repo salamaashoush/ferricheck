@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { api, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { keys, statusComponentsQuery } from "#/api/queries";
@@ -270,9 +270,10 @@ export function NewReportDialog({
 }
 
 export function NotifyField({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  const id = useId();
   return (
-    <label className="flex cursor-pointer items-start gap-3">
-      <Checkbox checked={checked} onCheckedChange={(next) => onChange(next === true)} className="mt-0.5" />
+    <label htmlFor={id} className="flex cursor-pointer items-start gap-3">
+      <Checkbox id={id} checked={checked} onCheckedChange={(next) => onChange(next === true)} className="mt-0.5" />
       <span className="flex flex-col gap-0.5">
         <span className="font-medium">Notify subscribers</span>
         <span className="text-muted-foreground">Leave it off to correct the page quietly.</span>

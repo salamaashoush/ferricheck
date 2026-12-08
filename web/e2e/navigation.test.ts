@@ -463,7 +463,7 @@ test("switching project keeps the section and its tab", async ({ page }) => {
       ).toHaveText(tab.label);
     }
     // A tab only the organization has lands on the section in a project.
-    for (const tab of tabsAt(entry, false).filter((tab) => !tabsAt(entry, true).includes(tab))) {
+    for (const tab of tabsAt(entry, false).filter((item) => !tabsAt(entry, true).includes(item))) {
       await open(page, tabPath(entry, tab, org, null));
       await switchProject(page, "All projects", FIRST_PROJECT.name);
       await expect(page).toHaveURL(new RegExp(`${entryPath(entry, org, FIRST_PROJECT.slug)}(\\?|$)`));

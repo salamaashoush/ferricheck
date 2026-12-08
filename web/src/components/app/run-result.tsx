@@ -20,27 +20,28 @@ const PHASES: { key: keyof Schemas["Timings"]; label: string; color: string }[] 
 /** The request's phases as a waterfall. */
 export function Timings({ timings }: { timings: Schemas["Timings"] }) {
   const total = Math.max(timings.totalMs, 1);
+  const rows: { key: (typeof PHASES)[number]["key"]; label: string; color: string; value: number; left: number }[] = [];
   let offset = 0;
+  for (const { key, label, color } of PHASES) {
+    const value = timings[key] as number | null | undefined;
+    if (value == null) continue;
+    rows.push({ key, label, color, value, left: (offset / total) * 100 });
+    offset += value;
+  }
   return (
     <div className="flex flex-col gap-2">
-      {PHASES.map(({ key, label, color }) => {
-        const value = timings[key] as number | null | undefined;
-        if (value == null) return null;
-        const left = (offset / total) * 100;
-        offset += value;
-        return (
-          <div key={key} className="grid grid-cols-[72px_1fr_56px] items-center gap-2">
-            <span className="text-muted-foreground">{label}</span>
-            <div className="relative h-1.5 rounded-full bg-muted">
-              <div
-                className={`absolute h-1.5 rounded-full ${color}`}
-                style={{ left: `${left}%`, width: `${Math.max((value / total) * 100, 1)}%` }}
-              />
-            </div>
-            <span className="text-right tabular-nums">{ms(value)}</span>
+      {rows.map(({ key, label, color, value, left }) => (
+        <div key={key} className="grid grid-cols-[72px_1fr_56px] items-center gap-2">
+          <span className="text-muted-foreground">{label}</span>
+          <div className="relative h-1.5 rounded-full bg-muted">
+            <div
+              className={`absolute h-1.5 rounded-full ${color}`}
+              style={{ left: `${left}%`, width: `${Math.max((value / total) * 100, 1)}%` }}
+            />
           </div>
-        );
-      })}
+          <span className="text-right tabular-nums">{ms(value)}</span>
+        </div>
+      ))}
       <div className="grid grid-cols-[72px_1fr_56px] gap-2 border-t pt-2 font-medium">
         <span>Total</span>
         <span />

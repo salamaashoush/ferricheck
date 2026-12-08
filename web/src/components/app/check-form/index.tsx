@@ -416,19 +416,18 @@ export function CheckForm({
       }
       if (value.kind === "mcp") {
         const badCall = value.mcp.toolCalls.findIndex((call) => validateJsonObject(call.argumentsJson));
-        if (badCall >= 0) {
-          local.push([
-            "mcp.toolCalls",
-            `Tool call ${badCall + 1} arguments: ${validateJsonObject(value.mcp.toolCalls[badCall].argumentsJson)}`,
-          ]);
+        const bad = badCall >= 0 ? value.mcp.toolCalls[badCall] : undefined;
+        if (bad) {
+          local.push(["mcp.toolCalls", `Tool call ${badCall + 1} arguments: ${validateJsonObject(bad.argumentsJson)}`]);
         }
       }
       if (value.kind === "webmcp") {
         const badCall = value.webmcp.toolCalls.findIndex((call) => validateJsonObject(call.argumentsJson));
-        if (badCall >= 0) {
+        const bad = badCall >= 0 ? value.webmcp.toolCalls[badCall] : undefined;
+        if (bad) {
           local.push([
             "webmcp.toolCalls",
-            `Tool call ${badCall + 1} arguments: ${validateJsonObject(value.webmcp.toolCalls[badCall].argumentsJson)}`,
+            `Tool call ${badCall + 1} arguments: ${validateJsonObject(bad.argumentsJson)}`,
           ]);
         }
       }
@@ -1078,8 +1077,8 @@ export function CheckForm({
             <form.Subscribe
               selector={(state) => [state.values.kind, state.values.retries, state.values.locations.length] as const}
             >
-              {([kind, retries, count]) =>
-                kind !== "heartbeat" &&
+              {([currentKind, retries, count]) =>
+                currentKind !== "heartbeat" &&
                 retries > 0 &&
                 count > 1 && (
                   <form.AppField name="retryElsewhere">
@@ -1094,8 +1093,8 @@ export function CheckForm({
               }
             </form.Subscribe>
             <form.Subscribe selector={(state) => [state.values.kind, state.values.locations.length] as const}>
-              {([kind, count]) => {
-                const quorum = kind !== "heartbeat" && count > 1;
+              {([currentKind, count]) => {
+                const quorum = currentKind !== "heartbeat" && count > 1;
                 return (
                   <div className={cn("grid gap-4", quorum ? "@xl:grid-cols-3" : "@xl:grid-cols-2")}>
                     <form.AppField name="failureThreshold">
@@ -1161,11 +1160,11 @@ export function CheckForm({
       >
         <div className="rounded-lg border bg-card p-5">
           <form.Subscribe selector={(state) => state.values}>
-            {(values) => (
+            {(formValues) => (
               <TestPanel
                 org={org}
                 project={project}
-                values={values}
+                values={formValues}
                 runRef={runTest}
                 onStatus={onTestStatus}
                 onClose={() => setTestOpen(false)}

@@ -166,9 +166,17 @@ export function VideoPlayer({
                 setPlaying(false);
                 if (duration !== undefined) setCurrent(duration);
               }}
-            />
+            >
+              <track kind="captions" />
+            </video>
           </div>
-          <div className="flex items-center gap-2 border-t px-3 py-2" onKeyDown={onKey}>
+          <div
+            role="toolbar"
+            tabIndex={0}
+            aria-label="Video controls"
+            className="flex items-center gap-2 border-t px-3 py-2"
+            onKeyDown={onKey}
+          >
             <PlayerButton label={playing ? "Pause" : "Play"} onClick={toggle} disabled={duration === undefined}>
               {playing ? <Pause /> : <Play />}
             </PlayerButton>

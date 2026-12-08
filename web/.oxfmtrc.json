@@ -1,3 +1,10 @@
 {
-  "printWidth": 120
+  "printWidth": 120,
+  "ignorePatterns": [
+    "src/routeTree.gen.ts",
+    "src/api/schema.d.ts",
+    "src/api/openapi.json",
+    "e2e/.types/",
+    "src/docs/reference/"
+  ]
 }

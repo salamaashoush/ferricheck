@@ -644,7 +644,7 @@ export function NewSessionDialog({
                         </SelectContent>
                       </Select>
                       <FieldDescription>
-                        {isLightpanda ? "Lightpanda is headless and uses Screencast." : displayOption.description}
+                        {isLightpanda ? "Lightpanda is headless and uses Screencast." : displayOption?.description}
                       </FieldDescription>
                       {field.state.meta.errors.length > 0 && (
                         <FieldError errors={field.state.meta.errors as Array<{ message?: string } | undefined>} />
@@ -954,7 +954,7 @@ export function NewSessionDialog({
             </form.AppField>
             <datalist id="session-profiles">
               {profiles.map((profile) => (
-                <option key={profile.id} value={profile.name} />
+                <option key={profile.id} value={profile.name} aria-label={profile.name} />
               ))}
             </datalist>
             <form.AppField name="profileReadOnly">

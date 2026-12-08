@@ -1,5 +1,5 @@
 import type { AnyFormApi } from "@tanstack/react-form";
-import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { cn } from "cn";
 import { ApiError, errorMessage } from "#/api/client";
@@ -120,7 +120,7 @@ export function Modal({
   );
 }
 
-type FieldErrors = { names: Set<string>; errors: Record<string, string> };
+type FieldErrors = { register: (name: string) => () => void; errors: Record<string, string> };
 
 const DialogFields = createContext<FieldErrors | null>(null);
 
@@ -142,7 +142,8 @@ export function DialogField({
   children: (error: string | undefined) => ReactNode;
 }) {
   const fields = useContext(DialogFields);
-  fields?.names.add(name);
+  const register = fields?.register;
+  useEffect(() => register?.(name), [register, name]);
   const error = fields?.errors[name];
   return (
     <>
@@ -207,6 +208,16 @@ export function FormDialog({
   const [error, setError] = useState<string>();
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const names = useRef(new Set<string>());
+  const registerField = useCallback((name: string) => {
+    names.current.add(name);
+    return () => {
+      names.current.delete(name);
+    };
+  }, []);
+  const dialogFieldsValue = useMemo(
+    () => ({ register: registerField, errors: fieldErrors }),
+    [registerField, fieldErrors],
+  );
   const bodyRef = useRef<HTMLDivElement>(null);
   const alertRef = useRef<HTMLDivElement>(null);
   const formId = useId();
@@ -301,9 +312,7 @@ export function FormDialog({
                 </div>
               )}
               <fieldset disabled={pending} className="contents">
-                <DialogFields.Provider value={{ names: names.current, errors: fieldErrors }}>
-                  {children}
-                </DialogFields.Provider>
+                <DialogFields.Provider value={dialogFieldsValue}>{children}</DialogFields.Provider>
               </fieldset>
             </div>
             <div className={cn(FOOTER, "justify-between")}>

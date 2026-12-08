@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import { TooltipProvider } from "#/components/ui/tooltip";
 
 const Toaster = lazy(() =>
-  import("#/components/ui/sonner").then(({ Toaster }) => ({
-    default: () => <Toaster richColors closeButton position="bottom-right" />,
+  import("#/components/ui/sonner").then(({ Toaster: SonnerToaster }) => ({
+    default: () => <SonnerToaster richColors closeButton position="bottom-right" />,
   })),
 );
 

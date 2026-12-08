@@ -382,11 +382,11 @@ export function SessionCondition({
   );
   const request = session.humanRequest;
   const answer = useAction(
-    (answer: "done" | "gave_up") =>
+    (choice: "done" | "gave_up") =>
       unwrap(
         api.POST("/api/v1/orgs/{org}/projects/{project}/sessions/{id}/human/{request}/answer", {
           params: { path: { org, project, id: session.id, request: request?.id ?? "" } },
-          body: { answer },
+          body: { answer: choice },
         }),
       ),
     {

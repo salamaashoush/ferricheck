@@ -321,7 +321,7 @@ export function ReportsSection({
           multiple={false}
           options={months}
           value={custom ? [] : [period]}
-          onChange={([month]) => set({ month: month ?? months[0]!.value, from: undefined, to: undefined })}
+          onChange={([picked]) => set({ month: picked ?? months[0]!.value, from: undefined, to: undefined })}
         />
         <DateRangeFilter
           title="Custom range"

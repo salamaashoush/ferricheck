@@ -163,7 +163,9 @@ export function PlanComparison({
           <caption className="sr-only">What each plan includes</caption>
           <thead>
             <tr className="align-top">
-              <td className="w-[46%] border-b md:w-[28%]" />
+              <th scope="col" className="w-[46%] border-b md:w-[28%]">
+                <span className="sr-only">Feature</span>
+              </th>
               {catalogue.plans.map((plan) => (
                 <th
                   key={plan.id}
@@ -202,7 +204,11 @@ export function PlanComparison({
                     {group.title}
                   </th>
                   {catalogue.plans.length > 1 && (
-                    <td colSpan={catalogue.plans.length - 1} className="border-b bg-sunken max-md:hidden" />
+                    <td
+                      colSpan={catalogue.plans.length - 1}
+                      aria-hidden="true"
+                      className="border-b bg-sunken max-md:hidden"
+                    />
                   )}
                 </tr>
                 {group.rows.map((row) => (

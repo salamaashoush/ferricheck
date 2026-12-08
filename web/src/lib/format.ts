@@ -36,7 +36,7 @@ const MONTHS_LONG = [
 const MONTHS = MONTHS_LONG.map((name) => name.slice(0, 3));
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-const weekdayOf = (year: number, month: number, day: number) => new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+const weekdayOf = (year: number, m: number, d: number) => new Date(Date.UTC(year, m - 1, d)).getUTCDay();
 
 type Fields = { year: number; month: number; day: number; hour: number; minute: number; second: number; zone: string };
 
@@ -91,8 +91,8 @@ function hm(f: Pick<Fields, "hour" | "minute" | "second">, hour12: boolean, with
 const monthDay = (f: Fields) => `${MONTHS[f.month - 1]} ${f.day}`;
 
 function at(iso: string | Date, timeZone?: string) {
-  const clock = current();
-  return { f: fields(new Date(iso), timeZone ?? clock.timeZone), hour12: clock.hour12 };
+  const prefs = current();
+  return { f: fields(new Date(iso), timeZone ?? prefs.timeZone), hour12: prefs.hour12 };
 }
 
 const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -224,9 +224,9 @@ export function ms(value: number | null | undefined): string {
 /** A position in a recording, in the unit its length is shown in, so the
  * readout never mixes units as it plays: "0.00 s" of "3.08 s", "45 s" of
  * "2 min 5 s". */
-export function playhead(seconds: number, length: number): string {
-  if (length < 60) return `${seconds.toFixed(2)} s`;
-  const whole = Math.floor(seconds);
+export function playhead(secs: number, length: number): string {
+  if (length < 60) return `${secs.toFixed(2)} s`;
+  const whole = Math.floor(secs);
   return whole < 60 ? `${whole} s` : ms(whole * 1000);
 }
 
@@ -263,11 +263,11 @@ export function dollars(cents: number): string {
 }
 
 /** "every 5 minutes". */
-export function interval(seconds: number): string {
-  if (seconds % 86_400 === 0) return seconds === 86_400 ? "daily" : `every ${seconds / 86_400} days`;
-  if (seconds % 3600 === 0) return seconds === 3600 ? "hourly" : `every ${seconds / 3600} hours`;
-  if (seconds % 60 === 0) return seconds === 60 ? "every minute" : `every ${seconds / 60} minutes`;
-  return `every ${seconds} seconds`;
+export function interval(secs: number): string {
+  if (secs % 86_400 === 0) return secs === 86_400 ? "daily" : `every ${secs / 86_400} days`;
+  if (secs % 3600 === 0) return secs === 3600 ? "hourly" : `every ${secs / 3600} hours`;
+  if (secs % 60 === 0) return secs === 60 ? "every minute" : `every ${secs / 60} minutes`;
+  return `every ${secs} seconds`;
 }
 
 /** Wall-clock time to the whole second: 0 s, 42 s, 2 min 5 s, 3 h 40 min. */

@@ -107,7 +107,7 @@ export function Screen({
     const times = frameTimesRef.current;
     const cutoff = now - FPS_WINDOW_MS;
     let firstValid = 0;
-    while (firstValid < times.length && times[firstValid] < cutoff) firstValid++;
+    while (firstValid < times.length && (times[firstValid] ?? Infinity) < cutoff) firstValid++;
     if (firstValid > 0) times.splice(0, firstValid);
     lastStatsUpdateRef.current = now;
     const badge = statsRef.current;

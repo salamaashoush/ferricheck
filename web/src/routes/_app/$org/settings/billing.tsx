@@ -51,7 +51,7 @@ const STATUS: Record<string, string> = {
 /** Everything an owner can do to the subscription, each refreshing what the page reads. */
 function useBilling(org: string) {
   const invalidates = [keys.org(org)];
-  const leave = { onSuccess: (redirect: Schemas["Redirect"]) => window.location.assign(redirect.url) };
+  const leave = { onSuccess: (target: Schemas["Redirect"]) => window.location.assign(target.url) };
   const path = { params: { path: { org } } };
   return {
     checkout: useAction(

@@ -133,12 +133,12 @@ export function CheckHistory({ org, check }: { org: string; check: Check }) {
         size="lg"
         title={
           <>
-            Version {comparing?.version} and the current version {current.version}
+            Version {comparing?.version} and the current version {current?.version}
           </>
         }
         description="The older definition on the left."
       >
-        {comparing && (
+        {comparing && current && (
           <CodeDiff
             before={pretty(comparing.definition)}
             after={pretty(current.definition)}

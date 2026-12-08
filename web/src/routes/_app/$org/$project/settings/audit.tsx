@@ -18,6 +18,7 @@ export const Route = createFileRoute("/_app/$org/$project/settings/audit")({
 
 function Audit() {
   const { org, project } = Route.useParams();
+  const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const current = projects.find((p) => p.slug === project);
@@ -36,8 +37,8 @@ function Audit() {
     <AuditLog
       org={org}
       project={project}
-      search={Route.useSearch()}
-      onSearch={(search) => void navigate({ search, replace: true })}
+      search={search}
+      onSearch={(next) => void navigate({ search: next, replace: true })}
       description={
         <>
           Who changed what in {current.name}, and how they signed in, newest first: the organization's log, its entries

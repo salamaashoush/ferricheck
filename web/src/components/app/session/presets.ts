@@ -193,7 +193,7 @@ export function applyNetworkBatch(
   if (entries.length === 0) return list.length > cap ? list.slice(list.length - cap) : list.slice();
   const next = list.slice();
   const indexById = new Map<string, number>();
-  for (let i = 0; i < next.length; i++) indexById.set(next[i].id, i);
+  for (const [i, item] of next.entries()) indexById.set(item.id, i);
   for (const entry of entries) {
     const existing = indexById.get(entry.id);
     if (existing !== undefined) {
@@ -228,8 +228,7 @@ export function applyConsoleBatch(
   if (entries.length >= cap) return entries.slice(entries.length - cap);
   const total = list.length + entries.length;
   const drop = total > cap ? total - cap : 0;
-  const keep = list.length - drop;
-  return Array.from({ length: keep + entries.length }, (_, i) => (i < keep ? list[drop + i] : entries[i - keep]));
+  return [...list.slice(drop), ...entries];
 }
 
 /** Single-quote escapes a string for safe POSIX shell arguments (`'` → `'\''`). */

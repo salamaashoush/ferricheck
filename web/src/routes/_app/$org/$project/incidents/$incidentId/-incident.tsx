@@ -130,15 +130,15 @@ export function ResolveDialog({
         value={resolution}
         onValueChange={(value) => setResolution(value as Resolution)}
       >
-        <label className="flex cursor-pointer items-start gap-3">
-          <RadioGroupItem value="fixed" className="mt-0.5" />
+        <label htmlFor="resolution-fixed" className="flex cursor-pointer items-start gap-3">
+          <RadioGroupItem id="resolution-fixed" value="fixed" className="mt-0.5" />
           <span className="flex flex-col gap-0.5">
             <span className="font-medium">Fixed</span>
             <span className="text-muted-foreground">Something was wrong and it is fixed now.</span>
           </span>
         </label>
-        <label className="flex cursor-pointer items-start gap-3">
-          <RadioGroupItem value="not_an_incident" className="mt-0.5" />
+        <label htmlFor="resolution-not-incident" className="flex cursor-pointer items-start gap-3">
+          <RadioGroupItem id="resolution-not-incident" value="not_an_incident" className="mt-0.5" />
           <span className="flex flex-col gap-0.5">
             <span className="font-medium">Not an incident</span>
             <span className="text-muted-foreground">A false alarm, left out of incident counts and times.</span>
@@ -163,8 +163,13 @@ export function ResolveDialog({
       </Field>
       {reports.length > 0 && (
         <>
-          <label className="flex cursor-pointer items-start gap-3">
-            <Checkbox checked={tell} onCheckedChange={(next) => setTell(next === true)} className="mt-0.5" />
+          <label htmlFor="resolution-tell" className="flex cursor-pointer items-start gap-3">
+            <Checkbox
+              id="resolution-tell"
+              checked={tell}
+              onCheckedChange={(next) => setTell(next === true)}
+              className="mt-0.5"
+            />
             <span className="flex flex-col gap-0.5">
               <span className="font-medium">Resolve the report on {pages}</span>
               <span className="text-muted-foreground">Readers and subscribers hear it is over.</span>

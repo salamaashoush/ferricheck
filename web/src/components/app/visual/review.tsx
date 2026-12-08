@@ -390,7 +390,7 @@ export function VisualReview({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || typing(event)) return;
-      const actions: Record<string, () => void> = {
+      const handlers: Record<string, () => void> = {
         j: () => move(1),
         k: () => move(-1),
         x: () =>
@@ -406,7 +406,7 @@ export function VisualReview({
         r: () => decideCurrent("reject"),
         "?": () => setShortcuts((open) => !open),
       };
-      const action = actions[event.key];
+      const action = handlers[event.key];
       if (!action) return;
       event.preventDefault();
       action();

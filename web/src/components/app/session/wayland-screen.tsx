@@ -42,30 +42,49 @@ function closeReason(code: number, reason: string): string {
 function createSessionWsLink(url: string, onSocketClose: (code: number, reason: string) => void): ClosableLink {
   let ws: WebSocket | null = null;
   let closed = false;
+  let controller: AbortController | null = null;
   return {
     start({ onOpen, onMessage, onClose, onError }) {
       if (closed) return;
       const socket = new WebSocket(url);
+      const ac = new AbortController();
       ws = socket;
+      controller = ac;
       socket.binaryType = "arraybuffer";
-      socket.onopen = () => {
-        if (!closed) onOpen();
-      };
-      socket.onerror = () => {
-        if (!closed) onError("Wayland WebSocket error");
-      };
-      socket.onmessage = (event: MessageEvent<unknown>) => {
-        if (closed) return;
-        if (event.data instanceof ArrayBuffer) {
-          onMessage(event.data);
-        }
-      };
-      socket.onclose = (event: CloseEvent) => {
-        if (closed) return;
-        const takenOver = event.code === 4000 || event.code === 4009;
-        onClose({ takenOver });
-        onSocketClose(event.code, event.reason);
-      };
+      socket.addEventListener(
+        "open",
+        () => {
+          if (!closed) onOpen();
+        },
+        { signal: ac.signal },
+      );
+      socket.addEventListener(
+        "error",
+        () => {
+          if (!closed) onError("Wayland WebSocket error");
+        },
+        { signal: ac.signal },
+      );
+      socket.addEventListener(
+        "message",
+        (event: MessageEvent<unknown>) => {
+          if (closed) return;
+          if (event.data instanceof ArrayBuffer) {
+            onMessage(event.data);
+          }
+        },
+        { signal: ac.signal },
+      );
+      socket.addEventListener(
+        "close",
+        (event: CloseEvent) => {
+          if (closed) return;
+          const takenOver = event.code === 4000 || event.code === 4009;
+          onClose({ takenOver });
+          onSocketClose(event.code, event.reason);
+        },
+        { signal: ac.signal },
+      );
     },
     send(bytes) {
       if (closed || !ws || ws.readyState !== WebSocket.OPEN) return;
@@ -76,11 +95,9 @@ function createSessionWsLink(url: string, onSocketClose: (code: number, reason: 
     },
     close() {
       closed = true;
+      controller?.abort();
+      controller = null;
       if (!ws) return;
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onerror = null;
-      ws.onclose = null;
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         ws.close();
       }

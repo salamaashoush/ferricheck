@@ -87,7 +87,9 @@ function BrowserTaskDialog({
       try {
         parsed = JSON.parse(trimmedSchema);
       } catch (error) {
-        throw new Error(`Output JSON Schema is not valid JSON${error instanceof Error ? `: ${error.message}` : "."}`);
+        throw new Error(`Output JSON Schema is not valid JSON${error instanceof Error ? `: ${error.message}` : "."}`, {
+          cause: error,
+        });
       }
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         throw new Error("Output JSON Schema must be a JSON object.");

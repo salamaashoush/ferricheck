@@ -16,11 +16,22 @@ import { languageOf } from "#/components/app/code/syntax";
 
 type Comparison = Assertion["comparison"];
 
-type SourceOption = { value: Assertion["source"]; label: string; property?: string; comparisons: Comparison[] };
+type SourceOption = {
+  value: Assertion["source"];
+  label: string;
+  property?: string;
+  comparisons: readonly [Comparison, ...Comparison[]];
+};
 
-const TEXT_COMPARISONS: Comparison[] = ["contains", "not_contains", "matches", "equals", "not_equals"];
+const TEXT_COMPARISONS: readonly [Comparison, ...Comparison[]] = [
+  "contains",
+  "not_contains",
+  "matches",
+  "equals",
+  "not_equals",
+];
 
-export const DNS_SOURCES: SourceOption[] = [
+export const DNS_SOURCES: readonly [SourceOption, ...SourceOption[]] = [
   {
     value: "records",
     label: "Records",
@@ -30,7 +41,7 @@ export const DNS_SOURCES: SourceOption[] = [
   { value: "response_time", label: "Response time (ms)", comparisons: ["less_than", "greater_than"] },
 ];
 
-export const SSL_SOURCES: SourceOption[] = [
+export const SSL_SOURCES: readonly [SourceOption, ...SourceOption[]] = [
   { value: "cert_expiry_days", label: "Expires in (days)", comparisons: ["greater_than", "less_than"] },
   { value: "cert_issuer", label: "Issuer", comparisons: TEXT_COMPARISONS },
   { value: "cert_subject", label: "Subject", comparisons: TEXT_COMPARISONS },
@@ -39,7 +50,7 @@ export const SSL_SOURCES: SourceOption[] = [
   { value: "response_time", label: "Handshake time (ms)", comparisons: ["less_than", "greater_than"] },
 ];
 
-export const TCP_SOURCES: SourceOption[] = [
+export const TCP_SOURCES: readonly [SourceOption, ...SourceOption[]] = [
   {
     value: "response",
     label: "Response text",
@@ -54,7 +65,7 @@ export const TCP_SOURCES: SourceOption[] = [
   { value: "response_time", label: "Total time (ms)", comparisons: ["less_than", "greater_than"] },
 ];
 
-export const HTTP_SOURCES: SourceOption[] = [
+export const HTTP_SOURCES: readonly [SourceOption, ...SourceOption[]] = [
   { value: "status_code", label: "Status code", comparisons: ["equals", "not_equals", "less_than", "greater_than"] },
   { value: "response_time", label: "Response time (ms)", comparisons: ["less_than", "greater_than"] },
   { value: "timing_dns", label: "DNS lookup (ms)", comparisons: ["less_than", "greater_than"] },
@@ -92,7 +103,7 @@ export const HTTP_SOURCES: SourceOption[] = [
   { value: "cert_expiry_days", label: "Certificate expires in (days)", comparisons: ["greater_than", "less_than"] },
 ];
 
-export const TOOL_CALL_SOURCES: SourceOption[] = [
+export const TOOL_CALL_SOURCES: readonly [SourceOption, ...SourceOption[]] = [
   {
     value: "body",
     label: "Output text",
@@ -140,7 +151,7 @@ export function AssertionRows({
 }: {
   assertions: Assertion[];
   onChange: (assertions: Assertion[]) => void;
-  sources?: SourceOption[];
+  sources?: readonly [SourceOption, ...SourceOption[]];
 }) {
   const keys = useRowKeys(assertions);
   const update = (index: number, patch: Partial<Assertion>) =>

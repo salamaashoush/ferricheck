@@ -3,9 +3,12 @@
   "info": {
     "title": "ferricheck",
     "description": "Synthetic monitoring: checks, runs, incidents and alerts.",
+    "contact": {
+      "name": "Salama Ashoush"
+    },
     "license": {
-      "name": "UNLICENSED",
-      "identifier": "UNLICENSED"
+      "name": "FSL-1.1-ALv2",
+      "identifier": "FSL-1.1-ALv2"
     },
     "version": "0.1.0"
   },

@@ -34,7 +34,7 @@ export function fieldOf(action: Record<string, unknown>): string | undefined {
   const locator = typeof action.locator === "string" ? action.locator : undefined;
   if (!locator) return typeof action.selector === "string" ? action.selector : undefined;
   const named = /name: (['"`])((?:\\.|(?!\1).)*)\1/.exec(locator) ?? /\((['"`])((?:\\.|(?!\1).)*)\1/.exec(locator);
-  return named ? named[2].replace(/\\(.)/g, "$1") : locator;
+  return named?.[2] !== undefined ? named[2].replace(/\\(.)/g, "$1") : locator;
 }
 
 /** Whether a recorded step typed a value the spec still holds. */

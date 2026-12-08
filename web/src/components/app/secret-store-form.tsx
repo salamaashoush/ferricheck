@@ -248,7 +248,7 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
   const navigate = useNavigate();
   const { data: projects } = useSuspenseQuery(projectsQuery(org));
   const { data: tunnels } = useSuspenseQuery(tunnelsQuery(org, null));
-  const initial = useRef(draftOf(store)).current;
+  const [initial] = useState<Draft>(() => draftOf(store));
   const [draft, setDraft] = useState<Draft>(initial);
   const [submitCount, setSubmitCount] = useState(0);
   const saved = useRef(false);
@@ -297,7 +297,7 @@ export function StoreForm({ org, store }: { org: string; store?: Store }) {
       );
     },
     {
-      success: (saved) => (store ? `Store ${saved.name} saved` : `Store ${saved.name} added`),
+      success: (record) => (store ? `Store ${record.name} saved` : `Store ${record.name} added`),
       invalidates: [[...keys.org(org), "variables", "stores"]],
       inline: true,
       onSuccess: (result) => {

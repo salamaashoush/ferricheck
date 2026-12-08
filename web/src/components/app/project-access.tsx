@@ -451,7 +451,7 @@ function AddPeopleDialog({
           </DialogField>
           <datalist id="access-known-groups">
             {access.knownGroups.map((name) => (
-              <option key={name} value={name} />
+              <option key={name} value={name} aria-label={name} />
             ))}
           </datalist>
         </Field>

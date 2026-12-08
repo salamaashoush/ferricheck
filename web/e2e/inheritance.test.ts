@@ -44,12 +44,12 @@ async function invitationLink(page: Page, email: string) {
 }
 
 /** A guest admin of `project` alone, signed up through an invitation in a browser of their own. */
-async function projectAdmin(page: Page, browser: Browser, baseURL: string | undefined, org: string, project: Project) {
+async function projectAdmin(page: Page, browser: Browser, baseURL: string | undefined, org: string, target: Project) {
   const email = `admin-${unique()}@example.com`;
   await post(page, `/api/v1/orgs/${org}/invitations`, {
     email,
     role: "guest",
-    projects: [{ projectId: project.id, role: "admin" }],
+    projects: [{ projectId: target.id, role: "admin" }],
   });
   const token = await invitationLink(page, email);
   const context = await browser.newContext({ baseURL });

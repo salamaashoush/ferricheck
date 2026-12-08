@@ -142,7 +142,7 @@ function ComponentDialog({
       </form.AppField>
       <datalist id={`groups-${page}`}>
         {groups.map((group) => (
-          <option key={group} value={group} />
+          <option key={group} value={group} aria-label={group} />
         ))}
       </datalist>
       <form.AppField name="description">
@@ -285,8 +285,12 @@ const AutomationFields = withForm({
                     />
                     <FieldDescription>A failure this soon after a report resolved reopens it.</FieldDescription>
                   </Field>
-                  <label className="flex cursor-pointer items-center gap-3">
-                    <Checkbox checked={value.notify} onCheckedChange={(on) => set({ notify: on === true })} />
+                  <label htmlFor="automation-notify" className="flex cursor-pointer items-center gap-3">
+                    <Checkbox
+                      id="automation-notify"
+                      checked={value.notify}
+                      onCheckedChange={(on) => set({ notify: on === true })}
+                    />
                     <span>Notify subscribers</span>
                   </label>
                 </>

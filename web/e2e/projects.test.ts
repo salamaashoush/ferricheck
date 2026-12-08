@@ -29,8 +29,8 @@ async function project(page: Page, org: string, name: string, defaultAccess = "m
   return (await created.json()) as Project;
 }
 
-async function heartbeat(page: Page, org: string, project: string, name: string): Promise<string> {
-  const created = await page.request.post(`/api/v1/orgs/${org}/projects/${project}/checks`, {
+async function heartbeat(page: Page, org: string, projectSlug: string, name: string): Promise<string> {
+  const created = await page.request.post(`/api/v1/orgs/${org}/projects/${projectSlug}/checks`, {
     headers: origin(page),
     data: { name, kind: "heartbeat", config: { periodSeconds: 3600 }, intervalSeconds: 3600 },
   });
@@ -163,18 +163,18 @@ test("project settings and organization settings keep the sidebar, with Settings
   await sidebar.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "General" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/${org}/web/settings$`));
-  const project = settingsMenu(page, "Project");
+  const projectMenu = settingsMenu(page, "Project");
   for (const name of ["Access", "Audit log", "CI"])
-    await expect(project.getByRole("link", { name, exact: true })).toBeVisible();
+    await expect(projectMenu.getByRole("link", { name, exact: true })).toBeVisible();
   // What people work with day to day is in the sidebar, not in settings.
   for (const name of ["Environments", "Variables and secrets", "Browser files", "Alert routes"])
-    await expect(project.getByRole("link", { name, exact: true })).toHaveCount(0);
-  await expect(project.getByRole("link", { name: "Members" })).toHaveCount(0);
-  await expect(project.getByRole("link", { name: "Tunnels" })).toHaveCount(0);
+    await expect(projectMenu.getByRole("link", { name, exact: true })).toHaveCount(0);
+  await expect(projectMenu.getByRole("link", { name: "Members" })).toHaveCount(0);
+  await expect(projectMenu.getByRole("link", { name: "Tunnels" })).toHaveCount(0);
   // The sidebar stays: the project's sections, with Settings marked.
   await expect(sidebar.getByRole("link", { name: "Runs", exact: true })).toBeVisible();
   await expect(sidebar.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
-  await project.getByRole("link", { name: "CI", exact: true }).click();
+  await projectMenu.getByRole("link", { name: "CI", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "CI" })).toBeVisible();
   await sidebar.getByRole("link", { name: "Runs", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/${org}/web/runs(\\?|$)`));

@@ -28,7 +28,7 @@ export function BrowserEvidence({
   atMs: number | undefined;
   onNavigate: (step: string | undefined, t: number | undefined) => void;
 }) {
-  const steps = run.detail.steps ?? [];
+  const steps = useMemo(() => run.detail.steps ?? [], [run.detail.steps]);
   const frames = network?.frames ?? [];
   const failing = steps.find((s) => s.status !== "passed");
   const open = selected ?? (selected === undefined ? failing?.id : undefined);

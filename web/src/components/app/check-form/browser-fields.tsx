@@ -2,7 +2,7 @@ import { KeyedRows } from "#/components/app/keyed-rows";
 import { useQuery } from "@tanstack/react-query";
 import type { Extension } from "@codemirror/state";
 import { Check, ChevronsUpDown, Monitor, Plus, Smartphone, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
@@ -25,6 +25,7 @@ type Device = Schemas["DeviceDescriptor"];
 
 export function DevicePicker({ value, onChange }: { value: string; onChange: (device: string) => void }) {
   const [open, setOpen] = useState(false);
+  const listId = useId();
   const { data: devices = [] } = useQuery(devicesQuery);
   const groups = useMemo(() => {
     const portrait = devices.filter((d) => !d.name.endsWith(" landscape"));
@@ -44,6 +45,7 @@ export function DevicePicker({ value, onChange }: { value: string; onChange: (de
           variant="outline"
           role="combobox"
           aria-expanded={open}
+          aria-controls={listId}
           aria-label="Device"
           className="w-full justify-between font-normal"
         >
@@ -58,7 +60,7 @@ export function DevicePicker({ value, onChange }: { value: string; onChange: (de
       <PopoverContent className="w-(--radix-popover-trigger-width) min-w-72 p-0" align="start">
         <Command>
           <CommandInput placeholder="Search devices" />
-          <CommandList>
+          <CommandList id={listId}>
             <CommandEmpty>No device by that name.</CommandEmpty>
             <CommandGroup>
               <CommandItem

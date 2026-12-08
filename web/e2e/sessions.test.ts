@@ -310,7 +310,8 @@ test("an agent drives an MCP session through the web app's address", async ({ pa
     // An event stream may open with an empty priming event before the answer.
     const data = text.startsWith("{")
       ? text
-      : ([...text.matchAll(/^data: ?(.+)$/gm)].map((event) => event[1]).find((event) => event.startsWith("{")) ?? "");
+      : ([...text.matchAll(/^data: ?(.+)$/gm)].map((event) => event[1] ?? "").find((event) => event.startsWith("{")) ??
+        "");
     expect(data, `the answer was ${JSON.stringify(text)}`).not.toBe("");
     return JSON.parse(data) as { result: Record<string, unknown> };
   };

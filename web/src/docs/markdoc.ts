@@ -74,9 +74,9 @@ export const config: Config = {
           ? [{ id: "heading-level", level: "critical", message: "the page's title is its front matter; start at ##" }]
           : [];
       },
-      transform(node, config) {
-        const attributes = node.transformAttributes(config);
-        const children = node.transformChildren(config);
+      transform(node, cfg) {
+        const attributes = node.transformAttributes(cfg);
+        const children = node.transformChildren(cfg);
         const id = (attributes.id as string | undefined) ?? anchorOf(children.map(textOf).join(""));
         return new Tag("Heading", { id, level: node.attributes.level }, children);
       },
@@ -89,9 +89,9 @@ export const config: Config = {
           ? [{ id: "fence-language", level: "error", message: `no highlighter for ${language}` }]
           : [];
       },
-      transform(node, config) {
+      transform(node, cfg) {
         const language = FENCE_LANGUAGES[(node.attributes.language as string | undefined) ?? "text"] ?? "text";
-        return new Tag("Fence", { language }, node.transformChildren(config));
+        return new Tag("Fence", { language }, node.transformChildren(cfg));
       },
     },
     code: {
@@ -113,8 +113,8 @@ export const config: Config = {
           ? [{ id: "link-tag", level: "critical", message: "a link's address cannot hold a tag" }]
           : [];
       },
-      transform(node, config) {
-        return new Tag("Link", { href: node.attributes.href }, node.transformChildren(config));
+      transform(node, cfg) {
+        return new Tag("Link", { href: node.attributes.href }, node.transformChildren(cfg));
       },
     },
   },

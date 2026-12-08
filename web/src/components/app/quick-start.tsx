@@ -1,5 +1,5 @@
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
@@ -19,6 +19,7 @@ import { Spinner } from "#/components/ui/spinner";
 export function QuickStart({ org, project }: { org: string; project: string }) {
   const queryClient = useQueryClient();
   const { data: locations } = useSuspenseQuery(projectLocationsQuery(org, project));
+  const vitalsId = useId();
   const [url, setUrl] = useState("");
   const [vitals, setVitals] = useState(true);
   const [error, setError] = useState<ReactNode>();
@@ -105,8 +106,8 @@ export function QuickStart({ org, project }: { org: string; project: string }) {
           </InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
-      <label className="flex items-center gap-2 text-muted-foreground">
-        <Checkbox checked={vitals} onCheckedChange={(on) => setVitals(on === true)} />
+      <label htmlFor={vitalsId} className="flex items-center gap-2 text-muted-foreground">
+        <Checkbox id={vitalsId} checked={vitals} onCheckedChange={(on) => setVitals(on === true)} />
         Also track its Core Web Vitals every hour
       </label>
       {error && (

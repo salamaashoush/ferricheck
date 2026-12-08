@@ -70,7 +70,11 @@ function SuiteVisualReview() {
         >
           {suiteRunName(run)}
         </Link>,
-        run.ci.commit && <span className="font-mono type-meta">{run.ci.commit.slice(0, 7)}</span>,
+        run.ci.commit && (
+          <span key="commit" className="font-mono type-meta">
+            {run.ci.commit.slice(0, 7)}
+          </span>
+        ),
         <span key="when">
           Started <Timestamp iso={run.createdAt} />
         </span>,

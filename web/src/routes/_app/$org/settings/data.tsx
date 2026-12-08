@@ -19,14 +19,15 @@ import { Switch } from "#/components/ui/switch";
 import { useServerMeta } from "#/lib/meta";
 
 export const Route = createFileRoute("/_app/$org/settings/data")({
-  loader: ({ context, params }) =>
-    Promise.all([
+  loader: async ({ context, params }) => {
+    const [, organization] = await Promise.all([
       context.queryClient.ensureQueryData(dataControlsQuery(params.org)),
       context.queryClient.ensureQueryData(orgQuery(params.org)),
-    ]).then(async ([, organization]) => {
-      if (organization.can.includes("organization.edit"))
-        await context.queryClient.ensureQueryData(encryptionQuery(params.org));
-    }),
+    ]);
+    if (organization.can.includes("organization.edit")) {
+      await context.queryClient.ensureQueryData(encryptionQuery(params.org));
+    }
+  },
   staticData: { crumb: "Data" },
   pendingComponent: () => <PageSkeleton template="settings" />,
   component: Data,

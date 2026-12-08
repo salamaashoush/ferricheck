@@ -1,7 +1,7 @@
 import { useStore } from "@tanstack/react-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check as CheckIcon, ChevronsUpDown } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import { api, unwrap } from "#/api/client";
@@ -144,7 +144,8 @@ export function TimeZonePicker({
   invalid?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const zones = useMemo(timeZones, []);
+  const listId = useId();
+  const zones = useMemo(() => timeZones(), []);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -153,6 +154,7 @@ export function TimeZonePicker({
           variant="outline"
           role="combobox"
           aria-expanded={open}
+          aria-controls={listId}
           aria-label="Time zone"
           aria-invalid={invalid}
           className="w-full justify-between font-normal"
@@ -164,7 +166,7 @@ export function TimeZonePicker({
       <PopoverContent className="w-(--radix-popover-trigger-width) min-w-64 p-0" align="start">
         <Command>
           <CommandInput placeholder="Search time zones" />
-          <CommandList>
+          <CommandList id={listId}>
             <CommandEmpty>No time zone matches.</CommandEmpty>
             {zones.map((zone) => (
               <CommandItem

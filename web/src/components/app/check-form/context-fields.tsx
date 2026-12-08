@@ -371,7 +371,7 @@ export const ContextFields = withForm({
                   />
                   <datalist id="ctx-locales">
                     {LOCALES.map((locale) => (
-                      <option key={locale} value={locale} />
+                      <option key={locale} value={locale} aria-label={locale} />
                     ))}
                   </datalist>
                   {field.state.meta.errors.length > 0 ? (
@@ -395,7 +395,7 @@ export const ContextFields = withForm({
                   />
                   <datalist id="ctx-zones">
                     {zones.map((zone) => (
-                      <option key={zone} value={zone} />
+                      <option key={zone} value={zone} aria-label={zone} />
                     ))}
                   </datalist>
                   {field.state.meta.errors.length > 0 ? (

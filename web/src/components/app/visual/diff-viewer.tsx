@@ -130,7 +130,9 @@ export function useView(image: Size, options?: { containHeight?: boolean }) {
   const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0 });
   const [fit, setFit] = useState(true);
   const paneRef = useRef(pane);
-  paneRef.current = pane;
+  useLayoutEffect(() => {
+    paneRef.current = pane;
+  }, [pane]);
 
   const setPane = useCallback((next: Size) => {
     setPaneState((prev) => (prev.width === next.width && prev.height === next.height ? prev : next));
@@ -213,13 +215,19 @@ export function useNaturalSize(width: number | null | undefined, height: number 
       return;
     }
     let cancelled = false;
+    const ac = new AbortController();
     const image = new Image();
-    image.onload = () => {
-      if (!cancelled) setSize({ width: image.naturalWidth, height: image.naturalHeight });
-    };
+    image.addEventListener(
+      "load",
+      () => {
+        if (!cancelled) setSize({ width: image.naturalWidth, height: image.naturalHeight });
+      },
+      { signal: ac.signal },
+    );
     image.src = src;
     return () => {
       cancelled = true;
+      ac.abort();
     };
   }, [width, height, src]);
   return size;
@@ -257,59 +265,62 @@ function useImageSampler(src: string | undefined, active: boolean): ImageSampler
     if (!src || !active) return;
 
     let cancelled = false;
-    let activeImg: HTMLImageElement | null = null;
+    const ac = new AbortController();
 
     const load = (withCors: boolean) => {
       const img = new Image();
-      activeImg = img;
       if (withCors) img.crossOrigin = "anonymous";
-      img.onload = () => {
-        if (cancelled) return;
-        const width = img.naturalWidth;
-        const height = img.naturalHeight;
-        if (!width || !height) {
-          setState({ ready: false, tainted: false, failed: true, width: 0, height: 0, data: null });
-          return;
-        }
-        const canvas = document.createElement("canvas");
-        try {
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d", { willReadFrequently: true });
-          if (!ctx) {
-            setState({ ready: true, tainted: true, failed: false, width, height, data: null });
+      img.addEventListener(
+        "load",
+        () => {
+          if (cancelled) return;
+          const width = img.naturalWidth;
+          const height = img.naturalHeight;
+          if (!width || !height) {
+            setState({ ready: false, tainted: false, failed: true, width: 0, height: 0, data: null });
             return;
           }
-          ctx.drawImage(img, 0, 0);
-          const data = ctx.getImageData(0, 0, width, height);
-          setState({ ready: true, tainted: false, failed: false, width, height, data });
-        } catch {
-          setState({ ready: true, tainted: true, failed: false, width, height, data: null });
-        } finally {
-          // Release temporary canvas backing store immediately after reading pixel bytes.
-          canvas.width = 0;
-          canvas.height = 0;
-        }
-      };
-      img.onerror = () => {
-        if (cancelled) return;
-        if (withCors) {
-          load(false);
-        } else {
-          setState({ ready: false, tainted: false, failed: true, width: 0, height: 0, data: null });
-        }
-      };
+          const canvas = document.createElement("canvas");
+          try {
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            if (!ctx) {
+              setState({ ready: true, tainted: true, failed: false, width, height, data: null });
+              return;
+            }
+            ctx.drawImage(img, 0, 0);
+            const data = ctx.getImageData(0, 0, width, height);
+            setState({ ready: true, tainted: false, failed: false, width, height, data });
+          } catch {
+            setState({ ready: true, tainted: true, failed: false, width, height, data: null });
+          } finally {
+            // Release temporary canvas backing store immediately after reading pixel bytes.
+            canvas.width = 0;
+            canvas.height = 0;
+          }
+        },
+        { signal: ac.signal },
+      );
+      img.addEventListener(
+        "error",
+        () => {
+          if (cancelled) return;
+          if (withCors) {
+            load(false);
+          } else {
+            setState({ ready: false, tainted: false, failed: true, width: 0, height: 0, data: null });
+          }
+        },
+        { signal: ac.signal },
+      );
       img.src = src;
     };
 
     load(true);
     return () => {
       cancelled = true;
-      if (activeImg) {
-        activeImg.onload = null;
-        activeImg.onerror = null;
-        activeImg = null;
-      }
+      ac.abort();
     };
   }, [src, active]);
 
@@ -936,7 +947,7 @@ function Pane({
       <span className="shrink-0 px-4 py-1.5 type-label text-faint">{label}</span>
       <div
         ref={ref}
-        role="group"
+        role="application"
         tabIndex={0}
         aria-label={
           maskMode ? `${label}. Drag to draw an ignore mask region.` : `${label}. Drag or use the arrow keys to pan.`
@@ -1495,7 +1506,9 @@ export function DiffViewer({
   );
 
   const shortcutsRef = useRef({ activeControls, toggleGrid, toggleLoupe, toggleMask, cycleMode });
-  shortcutsRef.current = { activeControls, toggleGrid, toggleLoupe, toggleMask, cycleMode };
+  useEffect(() => {
+    shortcutsRef.current = { activeControls, toggleGrid, toggleLoupe, toggleMask, cycleMode };
+  });
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

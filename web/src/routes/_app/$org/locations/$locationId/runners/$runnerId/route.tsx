@@ -164,7 +164,11 @@ function RunnerPage() {
         meta={[
           <RunnerStatus key="status" runner={runner} />,
           runner.hostname && runner.hostname !== runner.name ? runner.hostname : null,
-          runner.version ? <span className="font-mono type-meta">v{runner.version}</span> : null,
+          runner.version ? (
+            <span key="version" className="font-mono type-meta">
+              v{runner.version}
+            </span>
+          ) : null,
           location.minRunnerVersion ? `server takes ${location.minRunnerVersion} or later` : null,
           caps ? `${caps.os} ${caps.arch}` : null,
           runner.registered ? (runner.keyName ? `key ${runner.keyName}` : "key revoked") : "own token",

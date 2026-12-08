@@ -24,7 +24,9 @@ type Extract = StepValues["extract"][number];
 
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
-const EXTRACT_SOURCES: { value: Extract["source"]; label: string; property?: string }[] = [
+type ExtractSource = { value: Extract["source"]; label: string; property?: string };
+
+const EXTRACT_SOURCES: readonly [ExtractSource, ...ExtractSource[]] = [
   { value: "json_body", label: "JSON body", property: "$.token" },
   { value: "header", label: "Header", property: "location" },
   { value: "body", label: "Body text" },
@@ -78,8 +80,12 @@ function ExtractRows({ rows, onChange }: { rows: Extract[]; onChange: (rows: Ext
                 onChange={(e) => update(index, { property: e.target.value })}
               />
             )}
-            <label className="flex items-center gap-1.5 text-muted-foreground">
+            <label
+              htmlFor={`extract-secret-${keys[index]}`}
+              className="flex items-center gap-1.5 text-muted-foreground"
+            >
               <Checkbox
+                id={`extract-secret-${keys[index]}`}
                 aria-label={`Value ${index + 1} is secret`}
                 checked={row.secret !== false}
                 onCheckedChange={(checked) => update(index, { secret: checked === true })}
@@ -286,6 +292,7 @@ export const MultistepFields = withForm({
             const move = (from: number, to: number) => {
               const next = [...steps];
               const [moved] = next.splice(from, 1);
+              if (!moved) return;
               next.splice(to, 0, moved);
               field.handleChange(next);
             };

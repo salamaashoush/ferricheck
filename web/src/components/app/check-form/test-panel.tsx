@@ -133,8 +133,8 @@ export function TestPanel({
   const trial = trials.find((t) => t.location === active);
   const stale = sent !== undefined && !running && sent !== fingerprint(values);
   // One server error for every location (a bad URL, an unknown secret) reads better once.
-  const shared =
-    trials.length > 0 && trials.every((t) => t.error && t.error === trials[0].error) ? trials[0].error : undefined;
+  const firstError = trials[0]?.error;
+  const shared = firstError && trials.every((t) => t.error === firstError) ? firstError : undefined;
 
   return (
     <section aria-labelledby="test-heading" className="flex flex-col gap-4">

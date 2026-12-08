@@ -195,10 +195,10 @@ function OpenIncidentDialog({
     } as OpenValues,
     listeners: { onChange: retireServerError },
     onSubmit: async ({ value }) => {
-      const project = value.project;
+      const targetProject = value.project;
       const incident = await unwrap(
         api.POST("/api/v1/orgs/{org}/projects/{project}/incidents", {
-          params: { path: { org, project } },
+          params: { path: { org, project: targetProject } },
           body: {
             title: value.title,
             checkId: value.checkId === NONE ? null : value.checkId,
@@ -209,7 +209,10 @@ function OpenIncidentDialog({
         }),
       );
       await queryClient.invalidateQueries({ queryKey: keys.incidents(org) });
-      await navigate({ to: "/$org/$project/incidents/$incidentId", params: { org, project, incidentId: incident.id } });
+      await navigate({
+        to: "/$org/$project/incidents/$incidentId",
+        params: { org, project: targetProject, incidentId: incident.id },
+      });
     },
   });
   return (

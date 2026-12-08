@@ -722,6 +722,7 @@ export function SessionScreen({
   me: string | undefined;
 }) {
   const live = useLive();
+  const { screen, send, setView, picker, closePicker, rttMsRef } = live;
   const effectiveOrg = org ?? live.org;
   const effectiveProject = project ?? live.project;
   const stageRef = useRef<HTMLDivElement>(null);
@@ -778,18 +779,18 @@ export function SessionScreen({
   // when toggling back, <Screen>'s layout effect resumes setView with its size.
   useEffect(() => {
     if (usingWayland) {
-      live.setView({ width: 0, height: 0 });
+      setView({ width: 0, height: 0 });
     } else {
       setWaylandConnected(false);
     }
-  }, [usingWayland, live.setView]);
+  }, [usingWayland, setView]);
 
   // Native <select> popups render directly in Wayland, so clear any screencast picker.
   useEffect(() => {
-    if (usingWayland && live.picker) {
-      live.closePicker();
+    if (usingWayland && picker) {
+      closePicker();
     }
-  }, [usingWayland, live.picker, live.closePicker]);
+  }, [usingWayland, picker, closePicker]);
 
   const handleWaylandStatus = useCallback((status: WaylandScreenStatus) => {
     setWaylandConnected(status === "connected");
@@ -1240,12 +1241,12 @@ export function SessionScreen({
         </Suspense>
       ) : (
         <Screen
-          ref={live.screen}
-          send={live.send}
-          onView={live.setView}
-          picker={live.picker}
-          onPickerClose={live.closePicker}
-          rttMsRef={live.rttMsRef}
+          ref={screen}
+          send={send}
+          onView={setView}
+          picker={picker}
+          onPickerClose={closePicker}
+          rttMsRef={rttMsRef}
           enabled={driving}
           label={driving ? `${page}; you are in control` : page}
           placeholder={pause ?? "Waiting for the first frame…"}

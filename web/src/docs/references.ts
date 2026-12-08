@@ -185,9 +185,9 @@ function commandPages(binary: Binary, reference: CliReference): Generated[] {
       parent: parent && { path: parent.path, about: parent.about, operating: parent.operating },
       subcommands: command.subcommands.map((sub) => ({ ...sub, args: [], subcommands: [], examples: [] })),
     };
-    const path = commandPath(binary, command);
+    const pagePath = commandPath(binary, command);
     pages.push({
-      path,
+      path: pagePath,
       title,
       group: binary.group,
       summary,
@@ -197,8 +197,8 @@ function commandPages(binary: Binary, reference: CliReference): Generated[] {
       anchors: ["usage", "options", "examples", "commands"],
       sections: [
         {
-          id: path,
-          path,
+          id: pagePath,
+          path: pagePath,
           title,
           heading: "",
           group: binary.group,
@@ -319,13 +319,13 @@ function apiPages(doc: OpenApi): { pages: Generated[]; index: ApiSummary[] } {
   });
   const slugs = operationSlugs(found);
   const operations: ApiOperation[] = found.map((operation, i) => ({ ...operation, slug: slugs[i]! }));
-  const index: ApiSummary[] = operations.map(({ id, tag, tagTitle: group, slug, method, path, title }) => ({
+  const index: ApiSummary[] = operations.map(({ id, tag, tagTitle: group, slug, method, path: opPath, title }) => ({
     id,
     tag,
     tagTitle: group,
     slug,
     method,
-    path,
+    path: opPath,
     title,
   }));
   const pages = operations.map((operation) => {

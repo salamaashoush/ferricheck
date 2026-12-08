@@ -1,6 +1,6 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { z } from "zod";
 import { ApiError, api, unwrap } from "#/api/client";
 import { CircleDot } from "lucide-react";
@@ -126,12 +126,17 @@ function NewCheck() {
       <PageHeader
         title="New check"
         meta={[
-          <>
+          <Fragment key="kind">
             <KindIcon kind={kind} className="text-muted-foreground" />
             {kindLabel(kind)}
-          </>,
+          </Fragment>,
           !recordingId && (
-            <Link to="/$org/$project/checks/new" params={{ org, project }} className="text-link hover:underline">
+            <Link
+              key="change-kind"
+              to="/$org/$project/checks/new"
+              params={{ org, project }}
+              className="text-link hover:underline"
+            >
               Change kind
             </Link>
           ),

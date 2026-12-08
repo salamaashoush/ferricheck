@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import { Link, useMatches, useNavigate } from "@tanstack/react-router";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import {
@@ -143,7 +144,7 @@ function NavEntry({
   badge?: number;
 }) {
   const label = entryLabel(entry, Boolean(project));
-  const Icon = sectionIcon(entry.key, Boolean(project));
+  const icon = createElement(sectionIcon(entry.key, Boolean(project)));
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild tooltip={label} isActive={active}>
@@ -152,7 +153,7 @@ function NavEntry({
           activeOptions={{ exact: true }}
           aria-current={active ? "page" : undefined}
         >
-          <Icon />
+          {icon}
           <span>{label}</span>
         </Link>
       </SidebarMenuButton>

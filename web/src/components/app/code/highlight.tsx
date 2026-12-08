@@ -22,6 +22,7 @@ export function highlightLines(code: string, language: CodeLanguage): ReactNode[
     codeHighlighter,
     (text, classes) => {
       const line = lines[lines.length - 1];
+      if (!line) return;
       line.push(
         classes ? (
           <span key={key++} className={classes}>

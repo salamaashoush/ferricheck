@@ -120,12 +120,12 @@ function ManagePage() {
               value={all ? "all" : "some"}
               onValueChange={(v) => setAll(v === "all")}
             >
-              <label className="flex cursor-pointer items-center gap-3">
-                <RadioGroupItem value="all" />
+              <label htmlFor="sub-all" className="flex cursor-pointer items-center gap-3">
+                <RadioGroupItem id="sub-all" value="all" />
                 Every component
               </label>
-              <label className="flex cursor-pointer items-center gap-3">
-                <RadioGroupItem value="some" />
+              <label htmlFor="sub-some" className="flex cursor-pointer items-center gap-3">
+                <RadioGroupItem id="sub-some" value="some" />
                 Only the ones I pick
               </label>
             </RadioGroup>

@@ -68,7 +68,7 @@ function ConsentForm({ request }: { request: Schemas["AuthorizationRequest"] }) 
   const open = request.organizations.filter((o) => !o.blocked);
   // Several organizations are never picked for the person; one is the
   // obvious answer, and an endpoint narrowed to one leaves no choice.
-  const [picked, setPicked] = useState<string[]>(open.length === 1 ? [open[0].slug] : []);
+  const [picked, setPicked] = useState<string[]>(open.length === 1 && open[0] ? [open[0].slug] : []);
   const chosen = request.organizations.filter((o) => picked.includes(o.slug));
   const offered = (allowed: Scope[]) => request.scopes.filter((scope) => allowed.includes(scope));
   const [scopes, setScopes] = useState<Scope[]>(offered(union(chosen.length > 0 ? chosen : open)));

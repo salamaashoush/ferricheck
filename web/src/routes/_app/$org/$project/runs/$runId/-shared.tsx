@@ -1,5 +1,5 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import {
   checkQuery,
   locationNamesQuery,
@@ -25,7 +25,8 @@ const CONTROL_PLANE = "00000000-0000-0000-0000-000000000001";
  */
 export function useRunPage(org: string, project: string, runId: string, shared?: { locationName: string | null }) {
   const { data: run } = useSuspenseQuery(runQuery(org, project, runId));
-  const locations = useQuery({ ...locationNamesQuery(org), enabled: !shared }).data ?? [];
+  const locationsData = useQuery({ ...locationNamesQuery(org), enabled: !shared }).data;
+  const locations = useMemo(() => locationsData ?? [], [locationsData]);
   const { data: context } = useSuspenseQuery(runContextQuery(org, project, runId));
   const browser = run.checkKind === "browser";
   const network = useQuery({ ...runNetworkQuery(org, project, runId), enabled: hasLog(run) }).data;

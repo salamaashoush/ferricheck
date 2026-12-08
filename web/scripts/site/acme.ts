@@ -30,15 +30,15 @@ table{width:100%;border-collapse:collapse;margin-bottom:24px}td{padding:12px 0;b
 .error{background:#fdecea;border:1px solid #f3b8b1;color:#8c1d13;border-radius:8px;padding:12px 14px;margin-bottom:20px}
 `;
 
-const page = (title: string, body: string) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Acme Outfitters</title><style>${STYLE}</style></head><body><header><a class="brand" href="/">Acme Outfitters</a><nav><a href="/">Shop</a><a href="/cart">Cart</a><a href="/login">Sign in</a></nav></header><main>${body}</main></body></html>`;
+const page = (title: string, content: string) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Acme Outfitters</title><style>${STYLE}</style></head><body><header><a class="brand" href="/">Acme Outfitters</a><nav><a href="/">Shop</a><a href="/cart">Cart</a><a href="/login">Sign in</a></nav></header><main>${content}</main></body></html>`;
 
 const home = () =>
   page(
     "Shop",
     `<h1>Gear for the long way round</h1><p class="lede">Free returns for 60 days.</p><div class="grid">${PRODUCTS.map(
-      (product) =>
-        `<a class="card" href="/products/${product.id}"><div class="swatch" style="background:${product.tone}"></div><div class="text"><b>${product.name}</b><span>$${product.price}</span></div></a>`,
+      (item) =>
+        `<a class="card" href="/products/${item.id}"><div class="swatch" style="background:${item.tone}"></div><div class="text"><b>${item.name}</b><span>$${item.price}</span></div></a>`,
     ).join("")}</div>`,
   );
 
