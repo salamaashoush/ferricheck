@@ -209,6 +209,13 @@ async fn create(
   if body.name.trim().is_empty() {
     return Err(ApiError::invalid("name", "name the organization"));
   }
+  if let Some(slug) = body.slug.as_deref() {
+    let normalized = slugify(slug);
+    if normalized.len() < 3 {
+      return Err(ApiError::invalid("slug", "pick a slug of at least 3 letters or digits"));
+    }
+    refuse_reserved(&normalized)?;
+  }
   let project = body
     .project
     .as_ref()

@@ -311,10 +311,10 @@ check "the host grants staff and ops to a verified address only" verify_and_gran
 echo "== A runner and a browser check"
 declared() {
   api GET /api/v1/orgs/ops/locations | tee "$SMOKE_WORK/locations.json" |
-    jq -e '.[] | select(.slug == "smoke" and .private == false and .isolation == "sandbox")'
+    jq -e '(.items // .)[] | select(.slug == "smoke" and .private == false and .isolation == "sandbox")'
 }
 check "the declared public location was made, sandboxed" declared
-location=$(jq -r '.[] | select(.slug == "smoke") | .id' "$SMOKE_WORK/locations.json")
+location=$(jq -r '(.items // .)[] | select(.slug == "smoke") | .id' "$SMOKE_WORK/locations.json")
 cat >"$SMOKE_WORK/runner.env" <<EOF
 FERRICHECK_VERSION=$tag
 FERRICHECK_RUNNER_IMAGE=localhost:5000/ferricheck-runner
@@ -327,7 +327,7 @@ EOF
 runner up -d --wait --quiet-pull runner >"$SMOKE_WORK/runner-up.log" 2>&1 || { cat "$SMOKE_WORK/runner-up.log"; exit 1; }
 check "the runner joined the location" eventually 120 bash -c "
   curl -sS --resolve $domain:443:127.0.0.1 -b $SMOKE_WORK/cookies $origin/api/v1/orgs/ops/locations/smoke/runners |
-    tee /dev/stderr | jq -e '[.[] | select(.status == \"online\")] | length >= 1'"
+    tee /dev/stderr | jq -e '[(.items // .)[] | select(.status == \"online\")] | length >= 1'"
 script=$(cat <<'EOF'
 import { test, expect } from "@ferridriver/test";
 

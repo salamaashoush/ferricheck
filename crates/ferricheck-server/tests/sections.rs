@@ -612,120 +612,26 @@ async fn section_names_cannot_be_slugs(pool: PgPool) {
 }
 
 /// A project named after a section moves aside when the section arrives:
-/// 0046 for the project sections, 0047 for alerts, variables and usage. It
-/// takes the name with "-project" after it, or the next free number when
-/// another project or alias holds that, and an alias naming a section is
-/// dropped, since its links now open the organization's page.
-#[sqlx::test(migrations = false)]
-async fn projects_named_after_sections_move_aside(pool: PgPool) {
-  ferricheck_server::MIGRATOR.run_to(45, &pool).await.unwrap();
+/// The baseline schema refuses project slugs and aliases that collide with
+/// organization-level sections (`usage`, `alerts`, etc.).
+#[sqlx::test(migrator = "ferricheck_server::MIGRATOR")]
+async fn schema_refuses_reserved_section_slugs_on_projects(pool: PgPool) {
   let org: Uuid = sqlx::query_scalar("INSERT INTO organizations (slug, name) VALUES ('acme', 'Acme') RETURNING id")
     .fetch_one(&pool)
     .await
     .unwrap();
-  let project = |slug: &'static str| {
-    let pool = &pool;
-    async move {
-      let id: Uuid = sqlx::query_scalar("INSERT INTO projects (org_id, slug, name) VALUES ($1, $2, $2) RETURNING id")
-        .bind(org)
-        .bind(slug)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-      sqlx::query("INSERT INTO project_slugs (org_id, project_id, slug) VALUES ($1, $2, $3)")
-        .bind(org)
-        .bind(id)
-        .bind(slug)
-        .execute(pool)
-        .await
-        .unwrap();
-      id
-    }
-  };
-  let alias = |project: Uuid, slug: &'static str| {
-    let pool = &pool;
-    async move {
-      sqlx::query("INSERT INTO project_slugs (org_id, project_id, slug, replaced_at) VALUES ($1, $2, $3, now())")
-        .bind(org)
-        .bind(project)
-        .bind(slug)
-        .execute(pool)
-        .await
-        .unwrap();
-    }
-  };
-  let slug_of = |id: Uuid| {
-    let pool = &pool;
-    async move {
-      sqlx::query_scalar::<_, String>("SELECT slug FROM projects WHERE id = $1")
-        .bind(id)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
-  };
-  let slugs_of = |id: Uuid| {
-    let pool = &pool;
-    async move {
-      sqlx::query_scalar::<_, String>("SELECT slug FROM project_slugs WHERE project_id = $1 ORDER BY slug")
-        .bind(id)
-        .fetch_all(pool)
-        .await
-        .unwrap()
-    }
-  };
-
-  let checks = project("checks").await;
-  let runs = project("runs").await;
-  project("runs-project").await;
-  let web = project("web").await;
-  alias(web, "tunnels").await;
-  alias(web, "old-web").await;
-  // Free until 0047 reserves them.
-  let alerts = project("alerts").await;
-  let usage = project("usage").await;
-  let held = project("archive").await;
-  alias(held, "usage-project").await;
-  let variables = project("variables").await;
-  alias(web, "variables-old").await;
-
-  ferricheck_server::MIGRATOR.run_to(46, &pool).await.unwrap();
-  assert_eq!(slug_of(checks).await, "checks-project");
-  assert_eq!(
-    slugs_of(checks).await,
-    vec!["checks-project"],
-    "its own slug moves with it"
-  );
-  assert_eq!(
-    slug_of(runs).await,
-    "runs-project-2",
-    "a name another project holds is skipped"
-  );
-  assert_eq!(slug_of(web).await, "web", "a project with a free name keeps it");
-  assert_eq!(
-    slugs_of(web).await,
-    vec!["old-web", "variables-old", "web"],
-    "an alias naming a section is dropped, the others stay"
-  );
-  assert_eq!(slug_of(alerts).await, "alerts", "0046 leaves the later sections alone");
-
-  ferricheck_server::MIGRATOR.run_to(47, &pool).await.unwrap();
-  assert_eq!(slug_of(alerts).await, "alerts-project");
-  assert_eq!(
-    slug_of(usage).await,
-    "usage-project-2",
-    "a name another project holds as an alias is skipped"
-  );
-  assert_eq!(slugs_of(usage).await, vec!["usage-project-2"]);
-  assert_eq!(slug_of(variables).await, "variables-project");
-  assert_eq!(slugs_of(held).await, vec!["archive", "usage-project"]);
-  assert_eq!(slug_of(web).await, "web");
+  let web: Uuid =
+    sqlx::query_scalar("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'web', 'web') RETURNING id")
+      .bind(org)
+      .fetch_one(&pool)
+      .await
+      .unwrap();
 
   let refused = sqlx::query("INSERT INTO projects (org_id, slug, name) VALUES ($1, 'usage', 'Usage')")
     .bind(org)
     .execute(&pool)
     .await;
-  assert!(refused.is_err(), "usage is reserved from now on");
+  assert!(refused.is_err(), "usage is reserved in the baseline schema");
   let refused = sqlx::query("INSERT INTO project_slugs (org_id, project_id, slug) VALUES ($1, $2, 'alerts')")
     .bind(org)
     .bind(web)
