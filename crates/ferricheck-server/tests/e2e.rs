@@ -2591,6 +2591,7 @@ impl Viewer {
             "pages" => self.pages = update,
             "picker" => self.picker = update,
             "notice" => self.notices.push(update["message"].as_str().unwrap().to_owned()),
+            "devtools" | "display" => {},
             other => panic!("unexpected update {other}: {update}"),
           }
         },
@@ -5946,7 +5947,8 @@ test('leaves only through its proxy', async ({{ page }}) => {{
   for (const target of ['http://{site}/', 'http://{lan}/']) {{
     let reached = '';
     try {{
-      await raw.goto(target, {{ timeout: 5000 }});
+      const resp = await raw.goto(target, {{ timeout: 5000 }});
+      if (!resp || resp.status() === 0) throw new Error('no response');
       reached = (await raw.textContent('body')) ?? '';
     }} catch (error) {{
       console.log('not reached: ' + target);

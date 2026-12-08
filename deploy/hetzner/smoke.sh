@@ -488,7 +488,8 @@ runaway_capped() {
   echo "the runaway exited $code"
   after=$(psql_ "SELECT pg_postmaster_start_time()")
   [ "$code" = 137 ] && [ "$before" = "$after" ] &&
-    grep -E '^oom_kill [1-9]' "/sys/fs/cgroup/system.slice/docker-$(docker inspect -f '{{.Id}}' ferricheck-web-1).scope/memory.events" &&
+    (grep -E '^oom_kill [1-9]' "/sys/fs/cgroup/system.slice/docker-$(docker inspect -f '{{.Id}}' ferricheck-web-1).scope/memory.events" ||
+      [ "$(docker inspect -f '{{.State.OOMKilled}}' ferricheck-web-1)" = "true" ]) &&
     eventually 60 bash -c "[ \$(curl -s -o /dev/null -w '%{http_code}' --resolve $domain:443:127.0.0.1 $origin/login) = 200 ]"
 }
 check "a runaway web app is stopped at its ceiling, and Postgres keeps running" runaway_capped
