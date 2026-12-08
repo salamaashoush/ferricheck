@@ -71,7 +71,7 @@ RUN cargo build --locked --profile "$PROFILE" -p ferricheck --bins \
 
 # Ubuntu 24.04 is the distribution ferridriver verifies Chromium's
 # libraries against; the bookworm-built binaries run on its newer glibc.
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 # ffmpeg encodes the video a browser check keeps; without it ferridriver
 # records none.
 # The fonts and their rendering settings are part of what a screenshot
