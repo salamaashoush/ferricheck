@@ -379,16 +379,28 @@ async fn request(
 /// A control plane with its loops, a person signed up with a project and a
 /// location, and a real runner there.
 fn runner_bin() -> std::path::PathBuf {
-  let cli = Path::new(env!("CARGO_BIN_EXE_ferricheck"));
-  let candidate = cli.with_file_name(format!("ferricheck-runner{}", std::env::consts::EXE_SUFFIX));
-  if !candidate.exists() {
-    let status = std::process::Command::new(env!("CARGO"))
-      .args(["build", "--bin", "ferricheck-runner"])
-      .status()
-      .unwrap();
-    assert!(status.success(), "building ferricheck-runner failed");
-  }
-  candidate
+  static BUILT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+  BUILT
+    .get_or_init(|| {
+      let cli = Path::new(env!("CARGO_BIN_EXE_ferricheck"));
+      let candidate = cli.with_file_name(format!("ferricheck-runner{}", std::env::consts::EXE_SUFFIX));
+      if !candidate.exists() {
+        let status = std::process::Command::new(env!("CARGO"))
+          .args([
+            "build",
+            "-p",
+            "ferricheck-runner",
+            "--bin",
+            "ferricheck-runner",
+            "--locked",
+          ])
+          .status()
+          .unwrap();
+        assert!(status.success(), "building ferricheck-runner failed");
+      }
+      candidate
+    })
+    .clone()
 }
 
 struct Stack {
