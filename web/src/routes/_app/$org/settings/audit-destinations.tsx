@@ -39,6 +39,12 @@ function target(config: Config): string {
     const store = config.endpoint ? new URL(config.endpoint).host : "AWS";
     return `${config.bucket}/${config.prefix ?? ""} on ${store}`;
   }
+  if (config.kind === "datadog") {
+    return `${config.service ?? "ferricheck"} on ${config.site}`;
+  }
+  if (config.kind === "elastic") {
+    return `${config.index} on ${new URL(config.url).host}`;
+  }
   return new URL(config.url).host;
 }
 
@@ -289,7 +295,7 @@ function AuditDestinations() {
 
 type Draft = {
   name: string;
-  kind: "s3" | "splunk";
+  kind: Config["kind"];
   secret: string;
   endpoint: string;
   region: string;
@@ -299,6 +305,8 @@ type Draft = {
   accessKeyId: string;
   url: string;
   index: string;
+  site: string;
+  service: string;
 };
 
 function draftOf(destination?: Destination): Draft {
@@ -313,14 +321,17 @@ function draftOf(destination?: Destination): Draft {
     prefix: config?.kind === "s3" ? (config.prefix ?? "") : "",
     pathStyle: config?.kind === "s3" ? (config.pathStyle ?? false) : false,
     accessKeyId: config?.kind === "s3" ? config.accessKeyId : "",
-    url: config?.kind === "splunk" ? config.url : "",
-    index: config?.kind === "splunk" ? (config.index ?? "") : "",
+    url: config?.kind === "splunk" || config?.kind === "webhook" || config?.kind === "elastic" ? config.url : "",
+    index: config?.kind === "splunk" ? (config.index ?? "") : config?.kind === "elastic" ? config.index : "",
+    site: config?.kind === "datadog" ? config.site : "datadoghq.com",
+    service: config?.kind === "datadog" ? (config.service ?? "ferricheck") : "ferricheck",
   };
 }
 
 function configOf(draft: Draft): Config {
-  return draft.kind === "s3"
-    ? {
+  switch (draft.kind) {
+    case "s3":
+      return {
         kind: "s3",
         endpoint: draft.endpoint.trim() || null,
         region: draft.region.trim(),
@@ -328,8 +339,16 @@ function configOf(draft: Draft): Config {
         prefix: draft.prefix.trim(),
         pathStyle: draft.pathStyle,
         accessKeyId: draft.accessKeyId.trim(),
-      }
-    : { kind: "splunk", url: draft.url.trim(), index: draft.index.trim() || null };
+      };
+    case "splunk":
+      return { kind: "splunk", url: draft.url.trim(), index: draft.index.trim() || null };
+    case "webhook":
+      return { kind: "webhook", url: draft.url.trim() };
+    case "datadog":
+      return { kind: "datadog", site: draft.site.trim(), service: draft.service.trim() || null };
+    case "elastic":
+      return { kind: "elastic", url: draft.url.trim(), index: draft.index.trim() };
+  }
 }
 
 function TextField({
@@ -417,7 +436,13 @@ function DestinationDialog({
       inline: true,
     },
   );
-  const s3 = draft.kind === "s3";
+  const kindDescription: Record<Config["kind"], string> = {
+    s3: "Each hour's entries become one gzipped JSON Lines object under the prefix, by date, written once.",
+    splunk: "Entries go in acknowledged batches. Turn on indexer acknowledgement for the token.",
+    webhook: "Delivers NDJSON batches signed with HMAC-SHA256 in X-Ferricheck-Signature.",
+    datadog: "Streams structured JSON log batches to the Datadog Logs v2 intake for your site.",
+    elastic: "Indexes batches via Elasticsearch / OpenSearch _bulk NDJSON with an API key.",
+  };
   return (
     <FormDialog
       open={open}
@@ -427,11 +452,7 @@ function DestinationDialog({
       }}
       size="lg"
       title={destination ? `Edit ${destination.name}` : "Add an audit destination"}
-      description={
-        s3
-          ? "Each hour's entries become one gzipped JSON Lines object under the prefix, by date, written once."
-          : "Entries go in acknowledged batches. Turn on indexer acknowledgement for the token."
-      }
+      description={kindDescription[draft.kind]}
       submitLabel={destination ? "Save destination" : "Add destination"}
       errorTitle={destination ? "Destination not saved" : "Destination not added"}
       submitDisabled={!draft.name.trim() || (!destination && !draft.secret)}
@@ -453,13 +474,16 @@ function DestinationDialog({
             value={draft.kind}
             onChange={set("kind")}
             items={[
-              { value: "s3", label: "S3-compatible bucket" },
-              { value: "splunk", label: "Splunk HEC" },
+              { value: "s3", label: "S3" },
+              { value: "splunk", label: "Splunk" },
+              { value: "datadog", label: "Datadog" },
+              { value: "elastic", label: "Elastic" },
+              { value: "webhook", label: "Webhook" },
             ]}
           />
         </Field>
       )}
-      {s3 ? (
+      {draft.kind === "s3" ? (
         <>
           <TextField
             id="destination-bucket"
@@ -525,6 +549,100 @@ function DestinationDialog({
               destination
                 ? "Leave empty to keep the one it has; give it again to change the endpoint, region, bucket or addressing."
                 : "Sealed, and never shown again."
+            }
+          />
+        </>
+      ) : draft.kind === "datadog" ? (
+        <>
+          <TextField
+            id="destination-site"
+            label="Datadog site"
+            name="config.site"
+            value={draft.site}
+            onChange={set("site")}
+            placeholder="datadoghq.com"
+            description="e.g. datadoghq.com, datadoghq.eu, us3.datadoghq.com, us5.datadoghq.com, ap1.datadoghq.com."
+            mono
+          />
+          <TextField
+            id="destination-service"
+            label="Service name"
+            name="config.service"
+            value={draft.service}
+            onChange={set("service")}
+            placeholder="ferricheck"
+            mono
+          />
+          <TextField
+            id="destination-token"
+            label="Datadog API key"
+            name="secret"
+            value={draft.secret}
+            onChange={set("secret")}
+            secret
+            description={
+              destination
+                ? "Leave empty to keep the one it has; give it again to change the site."
+                : "Sealed, and never shown again."
+            }
+          />
+        </>
+      ) : draft.kind === "elastic" ? (
+        <>
+          <TextField
+            id="destination-url"
+            label="Elasticsearch / OpenSearch URL"
+            name="config.url"
+            value={draft.url}
+            onChange={set("url")}
+            placeholder="https://elastic.example.com:9200"
+            mono
+          />
+          <TextField
+            id="destination-index"
+            label="Index"
+            name="config.index"
+            value={draft.index}
+            onChange={set("index")}
+            placeholder="ferricheck-audit"
+            mono
+          />
+          <TextField
+            id="destination-token"
+            label="API key"
+            name="secret"
+            value={draft.secret}
+            onChange={set("secret")}
+            secret
+            description={
+              destination
+                ? "Leave empty to keep the one it has; give it again to change the URL."
+                : "Sealed, and never shown again."
+            }
+          />
+        </>
+      ) : draft.kind === "webhook" ? (
+        <>
+          <TextField
+            id="destination-url"
+            label="Webhook URL"
+            name="config.url"
+            value={draft.url}
+            onChange={set("url")}
+            placeholder="https://siem.example.com/ingest"
+            mono
+          />
+          <TextField
+            id="destination-token"
+            label="Signing secret"
+            name="secret"
+            value={draft.secret}
+            onChange={set("secret")}
+            secret
+            description={
+              destination
+                ? "Leave empty to keep the one it has; give it again to change the URL."
+                : "Used to compute X-Ferricheck-Signature (HMAC-SHA256). Sealed and never shown again."
             }
           />
         </>

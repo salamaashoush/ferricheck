@@ -14,9 +14,10 @@ use uuid::Uuid;
 use crate::access::OrgAction;
 use crate::api::audit;
 use crate::api::types::{Page, required};
-use crate::audit_stream::{Destination, DestinationConfig};
+use crate::audit_stream::{Destination, DestinationConfig, validate_datadog_site, validate_elastic_index};
 use crate::auth::OrgAccess;
 use crate::crypto::Purpose;
+use crate::egress::EgressPolicy;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{EventKind, publish};
 use crate::extract::{Json, Path};
@@ -192,7 +193,9 @@ async fn get_destination(
 pub struct DestinationInput {
   pub name: String,
   pub config: DestinationConfig,
-  /// The bucket's secret access key, or the collector's HEC token.
+  /// The destination's secret: bucket secret access key, Splunk HEC token,
+  /// webhook HMAC signing secret, Datadog API key, or Elastic API key.
+  /// Encrypted at rest and never returned in responses.
   pub secret: String,
   /// Off queues nothing for it until it is on.
   #[serde(default = "enabled")]
@@ -206,7 +209,14 @@ const fn enabled() -> bool {
 /// What a destination names, checked: its URL may be reached, and the
 /// fields it needs are there.
 fn checked(state: &AppState, config: DestinationConfig) -> ApiResult<DestinationConfig> {
-  let allow_private = state.config.allow_private_egress;
+  validate_config(config, state.config.allow_private_egress, state.egress.policy())
+}
+
+fn validate_config(
+  config: DestinationConfig,
+  allow_private: bool,
+  policy: &EgressPolicy,
+) -> ApiResult<DestinationConfig> {
   match config {
     DestinationConfig::S3 {
       endpoint,
@@ -256,15 +266,55 @@ fn checked(state: &AppState, config: DestinationConfig) -> ApiResult<Destination
         sourcetype: optional(sourcetype),
       })
     },
+    DestinationConfig::GenericWebhook { url } => {
+      let url = validate_siem_url(&url, policy, "the webhook must use https")?;
+      Ok(DestinationConfig::GenericWebhook { url })
+    },
+    DestinationConfig::Datadog { site, service } => {
+      let site = validate_datadog_site(&site).map_err(|why| ApiError::invalid("config.site", why))?;
+      let service = service
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty());
+      if let Some(ref svc) = service
+        && svc.len() > 128
+      {
+        return Err(ApiError::invalid("config.service", "at most 128 characters"));
+      }
+      Ok(DestinationConfig::Datadog { site, service })
+    },
+    DestinationConfig::Elastic { url, index } => {
+      let url = validate_siem_url(&url, policy, "the Elastic cluster must use https")?;
+      let index = validate_elastic_index(&index).map_err(|why| ApiError::invalid("config.index", why))?;
+      Ok(DestinationConfig::Elastic { url, index })
+    },
   }
+}
+
+fn validate_siem_url(raw: &str, policy: &EgressPolicy, https_message: &str) -> ApiResult<String> {
+  let url = required("config.url", raw, 500)?;
+  let parsed =
+    url::Url::parse(&url).map_err(|error| ApiError::invalid("config.url", format!("invalid URL: {error}")))?;
+  if !parsed.username().is_empty() || parsed.password().is_some() {
+    return Err(ApiError::invalid(
+      "config.url",
+      "remove embedded credentials from the URL and supply them in the secret field",
+    ));
+  }
+  let scheme = parsed.scheme();
+  if scheme != "https" && !(scheme == "http" && policy.allows_plaintext_http(&parsed)) {
+    return Err(ApiError::invalid("config.url", https_message));
+  }
+  crate::egress::check_url_with_policy(&url, policy).map_err(|why| ApiError::invalid("config.url", why))?;
+  Ok(url)
 }
 
 /// Add an audit destination.
 ///
 /// From now on every entry of the organization's audit log is delivered
 /// there too: to a bucket as one gzipped JSON Lines object an hour, under
-/// `{prefix}{yyyy}/{mm}/{dd}/{HH}/`, or to a Splunk HTTP Event Collector in
-/// acknowledged batches.
+/// `{prefix}{yyyy}/{mm}/{dd}/{HH}/`, to a Splunk HTTP Event Collector in
+/// acknowledged batches, or streamed in batches to a signed webhook,
+/// Datadog Logs v2, or Elasticsearch/`OpenSearch` `_bulk`.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/audit-destinations", tag = "audit",
   params(("org" = String, Path)), request_body = DestinationInput,
   responses((status = 201, body = AuditDestination)))]
@@ -404,7 +454,10 @@ fn target(config: &DestinationConfig) -> serde_json::Value {
       path_style,
       ..
     } => json!({ "endpoint": endpoint, "region": region, "bucket": bucket, "pathStyle": path_style }),
-    DestinationConfig::Splunk { url, .. } => json!({ "url": url }),
+    DestinationConfig::Splunk { url, .. }
+    | DestinationConfig::GenericWebhook { url }
+    | DestinationConfig::Elastic { url, .. } => json!({ "url": url }),
+    DestinationConfig::Datadog { site, .. } => json!({ "site": site }),
   }
 }
 
@@ -414,8 +467,9 @@ pub struct DestinationPatch {
   pub name: Option<String>,
   pub config: Option<DestinationConfig>,
   /// A new secret; the one it has stays otherwise. Needed whenever the
-  /// config changes where it is sent: a collector's `url`, a bucket's
-  /// `endpoint`, `region`, `bucket` or `pathStyle`.
+  /// config changes where it is sent: a collector/webhook/Elastic `url`, a
+  /// Datadog `site`, or a bucket's `endpoint`, `region`, `bucket` or
+  /// `pathStyle`.
   pub secret: Option<String>,
   /// Off queues nothing for it until it is on again.
   pub enabled: Option<bool>,
@@ -619,4 +673,289 @@ async fn test_destination(
   )
   .await?;
   Ok(Json(result))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn webhook_validation_enforces_https_and_ssrf_policy() {
+    let strict = EgressPolicy::from_allow_private(false);
+    let allow_private = EgressPolicy::from_allow_private(true);
+
+    let ok = validate_config(
+      DestinationConfig::GenericWebhook {
+        url: "  https://siem.example.com/audit  ".to_owned(),
+      },
+      false,
+      &strict,
+    )
+    .unwrap();
+    assert_eq!(
+      ok,
+      DestinationConfig::GenericWebhook {
+        url: "https://siem.example.com/audit".to_owned(),
+      }
+    );
+
+    // Plaintext HTTP, private IPs, IMDS, and non-HTTP schemes are refused under strict policy.
+    for bad in [
+      "http://siem.example.com/audit",
+      "https://127.0.0.1/audit",
+      "https://10.0.0.5/audit",
+      "https://169.254.169.254/latest/meta-data",
+      "ftp://siem.example.com/audit",
+    ] {
+      assert!(
+        validate_config(
+          DestinationConfig::GenericWebhook { url: bad.to_owned() },
+          false,
+          &strict,
+        )
+        .is_err(),
+        "expected {bad} to fail strict validation"
+      );
+    }
+
+    // Private HTTP is allowed when private egress is enabled, but IMDS and non-HTTP stay blocked.
+    assert!(
+      validate_config(
+        DestinationConfig::GenericWebhook {
+          url: "http://127.0.0.1:9000/ingest".to_owned(),
+        },
+        true,
+        &allow_private,
+      )
+      .is_ok()
+    );
+    assert!(
+      validate_config(
+        DestinationConfig::GenericWebhook {
+          url: "http://169.254.169.254/latest".to_owned(),
+        },
+        true,
+        &allow_private,
+      )
+      .is_err()
+    );
+    assert!(
+      validate_config(
+        DestinationConfig::GenericWebhook {
+          url: "ftp://127.0.0.1/ingest".to_owned(),
+        },
+        true,
+        &allow_private,
+      )
+      .is_err()
+    );
+  }
+
+  #[test]
+  fn datadog_validation_normalizes_site_and_service() {
+    let strict = EgressPolicy::from_allow_private(false);
+    let ok = validate_config(
+      DestinationConfig::Datadog {
+        site: "  US5.DATADOGHQ.COM ".to_owned(),
+        service: Some("  ferricheck-eu  ".to_owned()),
+      },
+      false,
+      &strict,
+    )
+    .unwrap();
+    assert_eq!(
+      ok,
+      DestinationConfig::Datadog {
+        site: "us5.datadoghq.com".to_owned(),
+        service: Some("ferricheck-eu".to_owned()),
+      }
+    );
+
+    let blank_service = validate_config(
+      DestinationConfig::Datadog {
+        site: "datadoghq.com".to_owned(),
+        service: Some("   ".to_owned()),
+      },
+      false,
+      &strict,
+    )
+    .unwrap();
+    assert_eq!(
+      blank_service,
+      DestinationConfig::Datadog {
+        site: "datadoghq.com".to_owned(),
+        service: None,
+      }
+    );
+
+    assert!(
+      validate_config(
+        DestinationConfig::Datadog {
+          site: "evil.example.com".to_owned(),
+          service: None,
+        },
+        false,
+        &strict,
+      )
+      .is_err()
+    );
+    assert!(
+      validate_config(
+        DestinationConfig::Datadog {
+          site: "datadoghq.com".to_owned(),
+          service: Some("s".repeat(129)),
+        },
+        false,
+        &strict,
+      )
+      .is_err()
+    );
+  }
+
+  #[test]
+  fn elastic_validation_enforces_url_and_index_rules() {
+    let strict = EgressPolicy::from_allow_private(false);
+    let ok = validate_config(
+      DestinationConfig::Elastic {
+        url: "https://elastic.example.com:9200".to_owned(),
+        index: " ferricheck-audit.v1 ".to_owned(),
+      },
+      false,
+      &strict,
+    )
+    .unwrap();
+    assert_eq!(
+      ok,
+      DestinationConfig::Elastic {
+        url: "https://elastic.example.com:9200".to_owned(),
+        index: "ferricheck-audit.v1".to_owned(),
+      }
+    );
+
+    assert!(
+      validate_config(
+        DestinationConfig::Elastic {
+          url: "http://elastic.example.com:9200".to_owned(),
+          index: "ferricheck-audit".to_owned(),
+        },
+        false,
+        &strict,
+      )
+      .is_err()
+    );
+    assert!(
+      validate_config(
+        DestinationConfig::Elastic {
+          url: "https://10.0.0.10:9200".to_owned(),
+          index: "ferricheck-audit".to_owned(),
+        },
+        false,
+        &strict,
+      )
+      .is_err()
+    );
+    assert!(
+      validate_config(
+        DestinationConfig::Elastic {
+          url: "https://elastic.example.com:9200".to_owned(),
+          index: "_invalid".to_owned(),
+        },
+        false,
+        &strict,
+      )
+      .is_err()
+    );
+  }
+
+  #[test]
+  fn target_detects_endpoint_and_site_changes() {
+    assert_ne!(
+      target(&DestinationConfig::GenericWebhook {
+        url: "https://a.example.com/hook".to_owned(),
+      }),
+      target(&DestinationConfig::GenericWebhook {
+        url: "https://b.example.com/hook".to_owned(),
+      })
+    );
+    assert_ne!(
+      target(&DestinationConfig::Datadog {
+        site: "datadoghq.com".to_owned(),
+        service: None,
+      }),
+      target(&DestinationConfig::Datadog {
+        site: "datadoghq.eu".to_owned(),
+        service: None,
+      })
+    );
+    assert_eq!(
+      target(&DestinationConfig::Datadog {
+        site: "datadoghq.com".to_owned(),
+        service: Some("svc-a".to_owned()),
+      }),
+      target(&DestinationConfig::Datadog {
+        site: "datadoghq.com".to_owned(),
+        service: Some("svc-b".to_owned()),
+      })
+    );
+    assert_ne!(
+      target(&DestinationConfig::Elastic {
+        url: "https://es1.example.com:9200".to_owned(),
+        index: "audit".to_owned(),
+      }),
+      target(&DestinationConfig::Elastic {
+        url: "https://es2.example.com:9200".to_owned(),
+        index: "audit".to_owned(),
+      })
+    );
+    assert_eq!(
+      target(&DestinationConfig::Elastic {
+        url: "https://es1.example.com:9200".to_owned(),
+        index: "audit-1".to_owned(),
+      }),
+      target(&DestinationConfig::Elastic {
+        url: "https://es1.example.com:9200".to_owned(),
+        index: "audit-2".to_owned(),
+      })
+    );
+  }
+
+  #[test]
+  fn audit_destination_summary_redacts_secrets_for_all_siem_kinds() {
+    let now = Utc::now();
+    let configs = [
+      DestinationConfig::GenericWebhook {
+        url: "https://siem.example.com/hook".to_owned(),
+      },
+      DestinationConfig::Datadog {
+        site: "datadoghq.com".to_owned(),
+        service: Some("ferricheck".to_owned()),
+      },
+      DestinationConfig::Elastic {
+        url: "https://elastic.example.com:9200".to_owned(),
+        index: "ferricheck-audit".to_owned(),
+      },
+    ];
+    for config in configs {
+      let summary = AuditDestination {
+        id: Uuid::now_v7(),
+        name: "Enterprise SIEM".to_owned(),
+        config,
+        enabled: true,
+        state: DeliveryState::Delivering,
+        paused_reason: None,
+        pending: 0,
+        last_error: None,
+        failing_since: None,
+        next_attempt_at: now,
+        last_delivered_at: None,
+        recent: Vec::new(),
+        gaps: Vec::new(),
+        created_at: now,
+      };
+      let serialized = serde_json::to_string(&summary).unwrap();
+      assert!(!serialized.contains("\"secret\""));
+      assert!(!serialized.contains("\"apiKey\""));
+      assert!(!serialized.contains("\"api_key\""));
+    }
+  }
 }
