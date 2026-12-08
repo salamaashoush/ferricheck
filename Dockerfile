@@ -151,7 +151,7 @@ ENTRYPOINT ["/usr/bin/tini", "--", "ferricheck-tunnel"]
 # Ubuntu 24.04 is the distribution ferridriver verifies Chromium's libraries
 # against; the bookworm-built binary runs on its newer glibc.
 # ---------------------------------------------------------------------------
-FROM ubuntu:24.04 AS selfhost
+FROM ubuntu:24.10 AS selfhost
 # ffmpeg encodes the video a browser check keeps; without it ferridriver
 # records none. The fonts and their rendering settings are part of what a
 # screenshot baseline is valid for, the same as in the job image.
