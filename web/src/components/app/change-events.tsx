@@ -1,19 +1,23 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
+  ChevronDown,
+  ChevronRight,
   CircleAlert,
   ExternalLink,
   Flag,
   GitCommitHorizontal,
+  KeyRound,
   Plus,
   Rocket,
   SlidersHorizontal,
   Tag,
   Trash2,
+  Webhook,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "cn";
-import { api, unwrap } from "#/api/client";
+import { api, errorMessage, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
 import { changeEventsQuery, keys } from "#/api/queries";
 import { CopyButton } from "#/components/app/code-block";
@@ -23,11 +27,21 @@ import { ConfirmDialog, DialogField, FormDialog } from "#/components/app/dialog"
 import { EmptyState } from "#/components/app/empty-state";
 import { FacetFilter, FilterBar } from "#/components/app/filter-bar";
 import type { Facet } from "#/components/app/filter-bar";
-import { Page, PageHeader } from "#/components/app/page";
+import { InlineAlert } from "#/components/app/inline-alert";
+import { Page, PageHeader, Panel } from "#/components/app/page";
 import { Timestamp } from "#/components/app/time";
 import { SearchField } from "#/components/app/toolbar";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/components/ui/collapsible";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "#/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
@@ -39,6 +53,42 @@ import { safeExternalHref } from "#/lib/slo";
 
 type ChangeEvent = Schemas["ChangeEvent"];
 type ChangeEventKind = Schemas["ChangeEventKind"];
+
+type WebhookProvider = "github" | "gitlab" | "vercel" | "argocd" | "launchdarkly" | "generic";
+
+type ChangeEventSource = {
+  id: string;
+  projectId: string;
+  name: string;
+  provider: WebhookProvider;
+  environment?: string | null;
+  enabled: boolean;
+  webhookUrl: string;
+  createdAt: string;
+  lastReceivedAt?: string | null;
+};
+
+type CreatedChangeEventSource = ChangeEventSource & {
+  signingSecret: string;
+};
+
+const WEBHOOK_PROVIDERS: { value: WebhookProvider; label: string; hint: string }[] = [
+  { value: "github", label: "GitHub", hint: "Signed with X-Hub-Signature-256 (deployment_status, release)." },
+  { value: "gitlab", label: "GitLab", hint: "Authenticated via X-Gitlab-Token (deployment, release)." },
+  { value: "vercel", label: "Vercel", hint: "Signed with x-vercel-signature (deployment.succeeded/created)." },
+  { value: "argocd", label: "ArgoCD", hint: "HMAC-SHA256 signed notifications webhook for app sync events." },
+  { value: "launchdarkly", label: "LaunchDarkly", hint: "Signed with X-LD-Signature for feature flag changes." },
+  { value: "generic", label: "Generic", hint: "Signed with X-Ferricheck-Signature HMAC-SHA256 JSON payload." },
+];
+
+const PROVIDER_LABEL: Record<WebhookProvider, string> = {
+  github: "GitHub",
+  gitlab: "GitLab",
+  vercel: "Vercel",
+  argocd: "ArgoCD",
+  launchdarkly: "LaunchDarkly",
+  generic: "Generic",
+};
 
 const KIND_META: Record<ChangeEventKind, { label: string; icon: LucideIcon; className: string }> = {
   deploy: {
@@ -283,6 +333,359 @@ function RecordChangeEventDialog({
   );
 }
 
+function CreateWebhookSourceDialog({
+  org,
+  project,
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  org: string;
+  project: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (created: CreatedChangeEventSource) => void;
+}) {
+  const [provider, setProvider] = useState<WebhookProvider>("github");
+  const [name, setName] = useState("");
+  const [environment, setEnvironment] = useState("");
+
+  const sourcesKey = [...keys.org(org), "projects", project, "change-event-sources"];
+
+  const create = useAction(
+    async (body: { name: string; provider: WebhookProvider; environment: string | null }) => {
+      const response = await fetch(
+        `/api/v1/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/change-events/sources`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+      if (!response.ok) {
+        const err = (await response.json().catch(() => undefined)) as { error?: { message?: string } } | undefined;
+        throw new Error(err?.error?.message ?? `Failed to create webhook source (${response.status})`);
+      }
+      return (await response.json()) as CreatedChangeEventSource;
+    },
+    {
+      success: "Inbound webhook source created",
+      invalidates: [sourcesKey],
+      inline: true,
+    },
+  );
+
+  const reset = () => {
+    setProvider("github");
+    setName("");
+    setEnvironment("");
+  };
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      reset();
+      create.reset();
+    }
+    onOpenChange(next);
+  };
+
+  const selectedProvider = WEBHOOK_PROVIDERS.find((item) => item.value === provider);
+
+  const submit = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      throw new Error("Enter a name for this webhook source.");
+    }
+    const created = await create.mutateAsync({
+      name: trimmed,
+      provider,
+      environment: environment.trim() || null,
+    });
+    create.reset();
+    onCreated(created);
+  };
+
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={handleOpenChange}
+      title="Add inbound webhook source"
+      description="Receive signed deployment, release, and feature-flag webhooks automatically into your change timeline."
+      submitLabel="Create source"
+      errorTitle="Webhook source not created"
+      onSubmit={submit}
+    >
+      <Field>
+        <FieldLabel htmlFor="webhook-source-provider">Provider</FieldLabel>
+        <Select value={provider} onValueChange={(next) => setProvider(next as WebhookProvider)}>
+          <SelectTrigger id="webhook-source-provider">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {WEBHOOK_PROVIDERS.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {selectedProvider && <FieldDescription>{selectedProvider.hint}</FieldDescription>}
+      </Field>
+
+      <Field>
+        <FieldLabel htmlFor="webhook-source-name">Name</FieldLabel>
+        <Input
+          id="webhook-source-name"
+          placeholder="GitHub Production Releases"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </Field>
+
+      <Field>
+        <FieldLabel htmlFor="webhook-source-env">Default environment</FieldLabel>
+        <Input
+          id="webhook-source-env"
+          placeholder="production"
+          value={environment}
+          onChange={(event) => setEnvironment(event.target.value)}
+        />
+        <FieldDescription>
+          Optional fallback when the incoming webhook does not specify an environment.
+        </FieldDescription>
+      </Field>
+    </FormDialog>
+  );
+}
+
+function CreatedWebhookSecretDialog({
+  source,
+  onClose,
+}: {
+  source: CreatedChangeEventSource | null;
+  onClose: () => void;
+}) {
+  const providerLabel = source ? (PROVIDER_LABEL[source.provider] ?? source.provider) : "";
+  return (
+    <Dialog open={Boolean(source)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        showCloseButton={false}
+        onInteractOutside={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        className="sm:max-w-lg"
+      >
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
+            Copy webhook URL and signing secret
+          </DialogTitle>
+          <DialogDescription>
+            Save the signing secret now—it is shown only once and cannot be retrieved again.
+          </DialogDescription>
+        </DialogHeader>
+        {source && (
+          <div className="flex flex-col gap-4">
+            <InlineAlert tone="warn" title={`${providerLabel} · ${source.name}`}>
+              Configure this URL and secret in your {providerLabel} webhook settings.
+            </InlineAlert>
+            <div className="flex flex-col gap-1.5">
+              <span className="type-label text-muted-foreground">Webhook URL</span>
+              <div className="flex items-start gap-1.5 rounded-md border bg-sunken px-2.5 py-1.5">
+                <code className="min-w-0 flex-1 font-mono text-xs break-all text-foreground select-all">
+                  {source.webhookUrl}
+                </code>
+                <CopyButton value={source.webhookUrl} label="Copy webhook URL" />
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="type-label text-muted-foreground">Signing secret (shown once)</span>
+              <div className="flex items-start gap-1.5 rounded-md border bg-sunken px-2.5 py-1.5">
+                <code className="min-w-0 flex-1 font-mono text-xs break-all text-foreground select-all">
+                  {source.signingSecret}
+                </code>
+                <CopyButton value={source.signingSecret} label="Copy signing secret" />
+              </div>
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <Button onClick={onClose}>Done, I saved the secret</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function InboundWebhookSources({ org, project, mayEdit }: { org: string; project: string; mayEdit: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [justCreated, setJustCreated] = useState<CreatedChangeEventSource | null>(null);
+
+  const sourcesKey = [...keys.org(org), "projects", project, "change-event-sources"];
+
+  const sourcesQuery = useQuery({
+    queryKey: sourcesKey,
+    queryFn: async (): Promise<ChangeEventSource[]> => {
+      const response = await fetch(
+        `/api/v1/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/change-events/sources`,
+        { credentials: "same-origin" },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => undefined)) as { error?: { message?: string } } | undefined;
+        throw new Error(body?.error?.message ?? `Failed to load inbound webhook sources (${response.status})`);
+      }
+      const payload = (await response.json()) as { items?: ChangeEventSource[] };
+      return Array.isArray(payload.items) ? payload.items : [];
+    },
+  });
+
+  const removeSource = useAction(
+    async (source: ChangeEventSource) => {
+      const response = await fetch(
+        `/api/v1/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/change-events/sources/${encodeURIComponent(source.id)}`,
+        { method: "DELETE", credentials: "same-origin" },
+      );
+      if (!response.ok && response.status !== 204) {
+        const err = (await response.json().catch(() => undefined)) as { error?: { message?: string } } | undefined;
+        throw new Error(err?.error?.message ?? `Failed to delete webhook source (${response.status})`);
+      }
+    },
+    {
+      success: "Webhook source deleted",
+      invalidates: [sourcesKey],
+      inline: true,
+    },
+  );
+
+  const sources = sourcesQuery.data ?? [];
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="mb-5">
+      <Panel>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+          <CollapsibleTrigger asChild>
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              {open ? (
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              ) : (
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              )}
+              <Webhook className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="type-heading">Inbound webhook sources</span>
+              {!sourcesQuery.isPending && !sourcesQuery.isError && (
+                <Badge variant="outline" className="font-mono text-xs tabular-nums">
+                  {sources.length}
+                </Badge>
+              )}
+            </button>
+          </CollapsibleTrigger>
+          {mayEdit && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setOpen(true);
+                setCreateOpen(true);
+              }}
+            >
+              <Plus aria-hidden="true" />
+              Add source
+            </Button>
+          )}
+        </div>
+        <CollapsibleContent>
+          <div className="border-t px-4 py-3">
+            {sourcesQuery.isPending ? (
+              <p className="type-meta text-muted-foreground">Loading inbound webhook sources…</p>
+            ) : sourcesQuery.isError ? (
+              <InlineAlert
+                tone="bad"
+                title="Couldn't load inbound webhook sources"
+                action={
+                  <Button size="sm" variant="outline" onClick={() => void sourcesQuery.refetch()}>
+                    Retry
+                  </Button>
+                }
+              >
+                {errorMessage(sourcesQuery.error)}
+              </InlineAlert>
+            ) : sources.length === 0 ? (
+              <p className="type-meta text-muted-foreground">
+                No inbound webhook sources configured yet. Connect GitHub, GitLab, Vercel, ArgoCD, LaunchDarkly, or a
+                generic signed webhook to record deployments and flag changes automatically.
+              </p>
+            ) : (
+              <div className="divide-y">
+                {sources.map((source) => (
+                  <div
+                    key={source.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="secondary" className="text-xs font-medium">
+                          {PROVIDER_LABEL[source.provider] ?? source.provider}
+                        </Badge>
+                        <span className="truncate font-medium text-foreground">{source.name}</span>
+                        {source.environment && (
+                          <Badge variant="outline" className="font-normal text-muted-foreground">
+                            {source.environment}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 type-meta text-muted-foreground">
+                        <span className="inline-flex max-w-full min-w-0 items-center gap-1">
+                          <code className="max-w-md truncate font-mono text-xs">{source.webhookUrl}</code>
+                          <CopyButton value={source.webhookUrl} label={`Copy ${source.name} webhook URL`} />
+                        </span>
+                        <span>
+                          Last received: {source.lastReceivedAt ? <Timestamp iso={source.lastReceivedAt} /> : "Never"}
+                        </span>
+                      </div>
+                    </div>
+                    {mayEdit && (
+                      <ConfirmDialog
+                        title={`Delete "${source.name}"?`}
+                        description="Future inbound webhooks sent to this URL will be rejected immediately."
+                        action="Delete source"
+                        onConfirm={() => removeSource.mutateAsync(source)}
+                      >
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Delete ${source.name}`}
+                          className="text-muted-foreground hover:text-destructive-foreground"
+                        >
+                          <Trash2 />
+                        </Button>
+                      </ConfirmDialog>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </CollapsibleContent>
+      </Panel>
+
+      {mayEdit && (
+        <CreateWebhookSourceDialog
+          org={org}
+          project={project}
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          onCreated={(created) => setJustCreated(created)}
+        />
+      )}
+      <CreatedWebhookSecretDialog source={justCreated} onClose={() => setJustCreated(null)} />
+    </Collapsible>
+  );
+}
+
 export function ChangeEventsPage({ org, project }: { org: string; project: string }) {
   const can = useRights(org);
   const mayEdit = can.project(project, "checks.edit");
@@ -459,6 +862,8 @@ export function ChangeEventsPage({ org, project }: { org: string; project: strin
           )
         }
       />
+
+      <InboundWebhookSources org={org} project={project} mayEdit={mayEdit} />
 
       <FilterBar
         active={activeFilters}

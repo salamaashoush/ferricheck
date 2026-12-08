@@ -12,9 +12,32 @@ export const OVER = new Set(["succeeded", "failed", "stopped", "cancelled"]);
 
 export const isOver = (run: Run): boolean => OVER.has(run.status);
 
+export type TaskVerdict = "pass" | "fail" | "needs_human";
+
+export type TaskResultPayload = {
+  verdict?: TaskVerdict;
+  data?: unknown;
+  summary?: string;
+};
+
+export const isTaskRun = (run: Run): boolean => run.kind === "task";
+
+export function parseTaskResult(run: Run): TaskResultPayload | null {
+  if (!isTaskRun(run) || !run.result || typeof run.result !== "object" || Array.isArray(run.result)) return null;
+  const raw = run.result as Record<string, unknown>;
+  const verdict =
+    raw.verdict === "pass" || raw.verdict === "fail" || raw.verdict === "needs_human" ? raw.verdict : undefined;
+  const hasData = "data" in raw && raw.data !== undefined && raw.data !== null;
+  const summary = typeof raw.summary === "string" ? raw.summary : undefined;
+  if (!verdict && !hasData && !summary) return null;
+  return { verdict, data: hasData ? raw.data : undefined, summary };
+}
+
 /** Why a run that is over stopped, as a sentence's start. */
 export const STOPPED: Record<string, string> = {
   completed: "Finished",
+  failed: "Task verdict: fail",
+  needs_human: "Task needs a person",
   impossible: "The goal cannot be checked on this site",
   incomplete: "The agent stopped without a passing check",
   turns: "Stopped at its turn budget",

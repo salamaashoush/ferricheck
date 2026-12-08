@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Images, Keyboard, MessageSquare } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
@@ -16,6 +16,7 @@ import { Timestamp } from "#/components/app/time";
 import { FilterBar } from "#/components/app/filter-bar";
 import { SegmentedControl } from "#/components/app/toolbar";
 import { DiffViewer, useNaturalSize, useView } from "#/components/app/visual/diff-viewer";
+import type { IgnoreRegion } from "#/components/app/visual/diff-viewer";
 import { SnapshotList, stateOf } from "#/components/app/visual/snapshot-list";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
@@ -70,29 +71,39 @@ const SHORTCUTS: [string[], string][] = [
   [["1"], "1:1 native pixels"],
   [["g"], "Toggle 1px pixel grid"],
   [["l"], "Toggle pixel loupe"],
+  [["m"], "Toggle ignore mask mode"],
   [["f"], "Fullscreen lightbox"],
   [["x"], "Select the open screenshot"],
   [["a"], "Approve the open screenshot"],
   [["r"], "Reject the open screenshot"],
 ];
 
-function Shortcuts({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function Shortcuts({
+  open,
+  onOpenChange,
+  canEditMasks,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  canEditMasks: boolean;
+}) {
+  const items = canEditMasks ? SHORTCUTS : SHORTCUTS.filter(([shortcutKeys]) => !shortcutKeys.includes("m"));
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm">
-          <Keyboard />
+          <Keyboard aria-hidden="true" />
           Shortcuts
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80">
         <h3 className="mb-2 type-heading">Keyboard shortcuts</h3>
         <dl className="flex flex-col gap-2">
-          {SHORTCUTS.map(([keys, what]) => (
+          {items.map(([shortcutKeys, what]) => (
             <div key={what} className="flex items-center justify-between gap-4">
               <dt className="text-muted-foreground">{what}</dt>
               <dd className="flex shrink-0 gap-1">
-                {keys.map((key) => (
+                {shortcutKeys.map((key) => (
                   <Kbd key={key}>{key}</Kbd>
                 ))}
               </dd>
@@ -257,6 +268,79 @@ export function VisualReview({
   );
   const imageSize = useMemo(() => ({ width: size.width, height: size.height }), [size.width, size.height]);
   const controls = useView(imageSize);
+
+  const queryClient = useQueryClient();
+  const canEditMasks = canReview && !shared;
+
+  const maskKey = useMemo(
+    () =>
+      current
+        ? [...keys.visual(org), "masks", project, current.testId, current.name, current.browser]
+        : [...keys.visual(org), "masks", "none"],
+    [org, project, current],
+  );
+
+  const masksQuery = useQuery({
+    queryKey: maskKey,
+    enabled: Boolean(current && !shared),
+    queryFn: async (): Promise<IgnoreRegion[]> => {
+      if (!current) return [];
+      const params = new URLSearchParams({
+        testId: current.testId,
+        name: current.name,
+        browser: current.browser,
+      });
+      const response = await fetch(
+        `/api/v1/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/visual/masks?${params.toString()}`,
+        { credentials: "same-origin" },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => undefined)) as { error?: { message?: string } } | undefined;
+        throw new Error(body?.error?.message ?? `Failed to load ignore masks (${response.status})`);
+      }
+      const payload = (await response.json()) as { regions?: IgnoreRegion[] };
+      return Array.isArray(payload.regions) ? payload.regions : [];
+    },
+  });
+
+  const saveMasks = useAction(
+    async (input: {
+      testId: string;
+      name: string;
+      browser: string;
+      maskKey: readonly unknown[];
+      regions: IgnoreRegion[];
+    }) => {
+      const response = await fetch(
+        `/api/v1/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/visual/masks`,
+        {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            testId: input.testId,
+            name: input.name,
+            browser: input.browser,
+            regions: input.regions,
+          }),
+        },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => undefined)) as { error?: { message?: string } } | undefined;
+        throw new Error(body?.error?.message ?? `Failed to save masks (${response.status})`);
+      }
+      const saved = (await response.json()) as { regions: IgnoreRegion[] };
+      queryClient.setQueryData(input.maskKey, saved.regions);
+      await queryClient.invalidateQueries({ queryKey: input.maskKey });
+      return saved;
+    },
+    {
+      success: (saved) =>
+        saved.regions.length === 0
+          ? "Cleared ignore masks"
+          : `Saved ${count(saved.regions.length)} ignore ${saved.regions.length === 1 ? "mask" : "masks"}`,
+    },
+  );
 
   const decide = useAction(
     (input: { ids: string[]; decision: "approve" | "reject"; comment?: string }) =>
@@ -440,7 +524,7 @@ export function VisualReview({
                       </Button>
                     </>
                   )}
-                  <Shortcuts open={shortcuts} onOpenChange={setShortcuts} />
+                  <Shortcuts open={shortcuts} onOpenChange={setShortcuts} canEditMasks={canEditMasks} />
                 </>
               }
             >
@@ -555,6 +639,21 @@ export function VisualReview({
                       {current.reviewComment ? `: ${current.reviewComment}` : ""}
                     </p>
                   )}
+                  {!shared && masksQuery.isError && (
+                    <div className="border-b px-4 py-2">
+                      <InlineAlert
+                        tone="bad"
+                        title="Couldn't load ignore masks"
+                        action={
+                          <Button size="sm" variant="outline" onClick={() => void masksQuery.refetch()}>
+                            Retry
+                          </Button>
+                        }
+                      >
+                        {errorMessage(masksQuery.error)} Mask editing is disabled until masks load.
+                      </InlineAlert>
+                    </div>
+                  )}
                   <DiffViewer
                     comparison={current}
                     imageUrl={imageUrl}
@@ -563,6 +662,22 @@ export function VisualReview({
                     controls={controls}
                     defaultBranch={defaultBranch}
                     imageSize={imageSize}
+                    masks={masksQuery.data}
+                    canEditMasks={canEditMasks}
+                    masksDisabled={masksQuery.isPending || masksQuery.isError}
+                    savingMasks={saveMasks.isPending}
+                    onSaveMasks={(regions) => {
+                      const targetMaskKey = [...maskKey];
+                      return saveMasks
+                        .mutateAsync({
+                          testId: current.testId,
+                          name: current.name,
+                          browser: current.browser,
+                          maskKey: targetMaskKey,
+                          regions,
+                        })
+                        .then(() => undefined);
+                    }}
                   />
                 </Panel>
               </div>

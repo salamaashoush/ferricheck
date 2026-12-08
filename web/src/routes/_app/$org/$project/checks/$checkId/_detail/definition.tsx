@@ -481,8 +481,10 @@ function Definition({ check }: { check: Check }) {
               {cfg.providerFormat === "custom_json" ? "JSON request payload" : "Prompt"}
             </div>
             <CodeBlock
-              code={cfg.prompt}
-              language={cfg.providerFormat === "custom_json" ? "json" : undefined}
+              code={cfg.prompt ?? (cfg.messages?.length ? JSON.stringify(cfg.messages, null, 2) : "")}
+              language={
+                cfg.providerFormat === "custom_json" || (!cfg.prompt && cfg.messages?.length) ? "json" : undefined
+              }
               wrap
               label="Copy prompt"
             />

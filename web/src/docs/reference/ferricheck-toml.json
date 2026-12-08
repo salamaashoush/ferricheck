@@ -1516,6 +1516,24 @@
         "jsonSchema": {
           "description": "Optional JSON Schema validating the assembled assistant output."
         },
+        "maxInputTokens": {
+          "description": "Optional maximum acceptable input/prompt tokens asserted on the response.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maxOutputTokens": {
+          "description": "Optional maximum acceptable output tokens asserted on the response.",
+          "format": "int32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "maxTokens": {
           "description": "Optional max output tokens hint sent to the provider.",
           "format": "int32",
@@ -1542,6 +1560,13 @@
             "integer",
             "null"
           ]
+        },
+        "messages": {
+          "description": "Optional multi-turn conversation messages; takes precedence over `prompt` when non-empty.",
+          "items": {
+            "$ref": "#/$defs/LlmMessage"
+          },
+          "type": "array"
         },
         "minTokensPerSec": {
           "description": "Minimum acceptable generation throughput in tokens per second.",
@@ -1570,7 +1595,7 @@
           "type": "array"
         },
         "prompt": {
-          "description": "User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`.",
+          "description": "User prompt (or raw JSON payload for `custom_json`); supports `{{NAME}}`.\nOptional when `messages` is non-empty.",
           "type": "string"
         },
         "providerFormat": {
@@ -1612,8 +1637,25 @@
         }
       },
       "required": [
-        "url",
-        "prompt"
+        "url"
+      ],
+      "type": "object"
+    },
+    "LlmMessage": {
+      "description": "One turn in a multi-turn LLM check conversation.",
+      "properties": {
+        "content": {
+          "description": "Message text content; supports `{{NAME}}`.",
+          "type": "string"
+        },
+        "role": {
+          "description": "Message role (`system`, `user`, or `assistant`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "content"
       ],
       "type": "object"
     },
@@ -1642,6 +1684,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "expectedToolsSnapshot": {
+          "description": "Optional baseline tool snapshot (an array of [`McpToolFingerprint`] or raw `tools/list`\ntool descriptors, or a `{ toolName: sha256OrDescriptor }` object) used to compute a\nstructured [`McpSchemaDiff`] (`added`, `removed`, `changed`) when tools drift."
         },
         "headers": {
           "description": "Optional HTTP headers (e.g. `Authorization: Bearer {{MCP_TOKEN}}`).",
@@ -2264,6 +2309,10 @@
           "description": "Whether to discover tools across all iframes (default `true`).",
           "type": "boolean"
         },
+        "allowConsequential": {
+          "description": "Allow invoking non-read-only / consequential tools in `toolCalls` (default `false`\npreserves strict read-only safety; enable explicitly for staging checks).",
+          "type": "boolean"
+        },
         "capture": {
           "$ref": "#/$defs/CapturePolicy",
           "description": "Artifact retention policy."
@@ -2287,7 +2336,7 @@
           ]
         },
         "toolCalls": {
-          "description": "Optional read-only tool calls to execute and assert on.",
+          "description": "Optional tool calls to execute and assert on.",
           "items": {
             "$ref": "#/$defs/WebmcpCallAssertion"
           },
