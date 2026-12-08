@@ -225,8 +225,8 @@ pub(crate) async fn task(state: &AppState, id: Uuid) -> anyhow::Result<SessionTa
     browser: row.browser.parse()?,
     extra_headers: emulation.extra_headers,
     display: emulation.display,
-    navigation_policy: None,
-    enable_webmcp: false,
+    navigation_policy: emulation.navigation_policy,
+    enable_webmcp: emulation.enable_webmcp,
   })
 }
 

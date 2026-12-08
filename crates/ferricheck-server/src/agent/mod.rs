@@ -34,14 +34,17 @@ use crate::scopes::Scope;
 use crate::state::AppState;
 pub use run::spawn;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 #[schema(as = AgentKind)]
 pub enum Kind {
   /// Writes a browser check from a goal.
+  #[default]
   Author,
   /// Works an incident.
   Incident,
+  /// Runs an autonomous goal-driven browser workflow.
+  Task,
 }
 
 impl Kind {
@@ -50,6 +53,7 @@ impl Kind {
     match self {
       Self::Author => "author",
       Self::Incident => "incident",
+      Self::Task => "task",
     }
   }
 
@@ -58,6 +62,7 @@ impl Kind {
     match text {
       "author" => Some(Self::Author),
       "incident" => Some(Self::Incident),
+      "task" => Some(Self::Task),
       _ => None,
     }
   }
@@ -74,6 +79,7 @@ impl Kind {
         Scope::StatusPagesWrite,
         Scope::SessionsRun,
       ],
+      Self::Task => &[Scope::ChecksRead, Scope::SessionsRun],
     }
   }
 }
@@ -146,6 +152,11 @@ impl Budget {
         turns: 25,
         minutes: 10,
         cents: 35,
+      },
+      Kind::Task => Self {
+        turns: 30,
+        minutes: 10,
+        cents: 40,
       },
     }
   }
@@ -254,6 +265,28 @@ pub async fn settings(db: &sqlx::PgPool, project: Uuid) -> sqlx::Result<Settings
   .await
 }
 
+/// Maximum byte length allowed for a `Kind::Task` run's structured `output_schema` (64 KiB).
+pub const MAX_OUTPUT_SCHEMA_BYTES: usize = 64 * 1024;
+
+/// Validates an optional structured-output JSON Schema with linear-time regex
+/// bounds so untrusted `pattern` / `patternProperties` cannot cause `ReDoS`.
+pub fn compile_output_schema(schema: &Value) -> Result<(), String> {
+  ferricheck_core::llm_check::compile_bounded_json_schema(schema, MAX_OUTPUT_SCHEMA_BYTES)
+    .map(|_| ())
+    .map_err(|err| err.replace("schema", "outputSchema"))
+}
+
+/// Validates `data` against `schema` using linear-time `jsonschema`, returning
+/// concise validation errors so the agent can self-correct before finishing.
+pub fn validate_output_data(schema: &Value, data: &Value) -> Result<(), String> {
+  ferricheck_core::llm_check::validate_bounded_json_schema(schema, data, MAX_OUTPUT_SCHEMA_BYTES)
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(value: &bool) -> bool {
+  !*value
+}
+
 /// Browser and emulation options an agent run opens its session with.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -274,6 +307,21 @@ pub struct AgentSessionOptions {
   pub geolocation: Option<Geolocation>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub extra_headers: Vec<ferricheck_core::check::Header>,
+  /// Persistent browser profile name (slug) for the session to start from and write back to.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub profile: Option<String>,
+  /// Start from `profile` without writing state back when the session ends.
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub profile_read_only: bool,
+  /// Outbound HTTP/SOCKS5 proxy the session's browser leaves through.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy: Option<crate::api::sessions::ProxyInput>,
+  /// Optional browser navigation egress policy enforced by `ferridriver mcp`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub navigation_policy: Option<ferricheck_core::session::SessionNavigationPolicy>,
+  /// Whether Chromium launches with `--enable-features=WebMCP`.
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub enable_webmcp: bool,
 }
 
 impl AgentSessionOptions {
@@ -287,7 +335,22 @@ impl AgentSessionOptions {
       && self.timezone.is_none()
       && self.geolocation.is_none()
       && self.extra_headers.is_empty()
+      && self.profile.is_none()
+      && !self.profile_read_only
+      && self.proxy.is_none()
+      && self.navigation_policy.is_none()
+      && !self.enable_webmcp
   }
+}
+
+/// Loads `output_schema` for a single agent run.
+pub async fn load_output_schema(db: &sqlx::PgPool, run: Uuid) -> sqlx::Result<Option<Value>> {
+  // Static SQL with no user input (bound parameter only); keeps SQLX_OFFLINE green until `just prepare`.
+  let row: Option<Option<Value>> = sqlx::query_scalar("SELECT output_schema FROM agent_runs WHERE id = $1")
+    .bind(run)
+    .fetch_optional(db)
+    .await?;
+  Ok(row.flatten())
 }
 
 #[derive(sqlx::FromRow)]
@@ -402,6 +465,7 @@ pub fn session_options_from_browser_config(config: &BrowserConfig) -> AgentSessi
     timezone,
     geolocation,
     extra_headers,
+    ..AgentSessionOptions::default()
   }
 }
 
@@ -438,6 +502,7 @@ pub struct NewRun {
   pub location: Option<Uuid>,
   pub tunnel_id: Option<Uuid>,
   pub session_options: AgentSessionOptions,
+  pub output_schema: Option<Value>,
   pub credentials: Vec<String>,
   pub incident: Option<Uuid>,
   pub check: Option<Uuid>,
@@ -460,6 +525,7 @@ pub async fn insert(
   let budget = match new.kind {
     Kind::Author => settings.author_budget,
     Kind::Incident => settings.incident_budget,
+    Kind::Task => Budget::default_for(Kind::Task).within(settings.ceiling),
   };
   let model = state.ai.agent_model_for(org).await?;
   let run = sqlx::query_scalar!(
@@ -488,13 +554,14 @@ pub async fn insert(
   .fetch_optional(&mut *conn)
   .await?
   .ok_or_else(|| ApiError::Conflict("the incident's agent already started".to_owned()))?;
-  if new.tunnel_id.is_some() || !new.session_options.is_empty() {
+  if new.tunnel_id.is_some() || !new.session_options.is_empty() || new.output_schema.is_some() {
     let options_json = serde_json::to_value(&new.session_options).map_err(anyhow::Error::from)?;
     // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
-    sqlx::query("UPDATE agent_runs SET tunnel_id = $2, session_options = $3 WHERE id = $1")
+    sqlx::query("UPDATE agent_runs SET tunnel_id = $2, session_options = $3, output_schema = $4 WHERE id = $1")
       .bind(run)
       .bind(new.tunnel_id)
       .bind(options_json)
+      .bind(&new.output_schema)
       .execute(&mut *conn)
       .await?;
   }
@@ -586,6 +653,7 @@ pub async fn start_for_incident(state: &AppState, org: Uuid, incident: Uuid) -> 
       location: row.location,
       tunnel_id,
       session_options,
+      output_schema: None,
       credentials: Vec::new(),
       incident: Some(incident),
       check: row.check_id,
@@ -1091,5 +1159,75 @@ mod tests {
     let ff_opts = session_options_from_browser_config(&ff);
     assert_eq!(ff_opts.browser, Some(BrowserName::Firefox));
     assert!(ff_opts.device.is_none());
+  }
+
+  #[test]
+  fn kind_task_round_trips_and_has_default_budget() {
+    assert_eq!(Kind::Task.as_str(), "task");
+    assert_eq!(Kind::parse("task"), Some(Kind::Task));
+    assert_eq!(serde_json::to_value(Kind::Task).unwrap(), json!("task"));
+    assert_eq!(serde_json::from_value::<Kind>(json!("task")).unwrap(), Kind::Task);
+    let budget = Budget::default_for(Kind::Task);
+    assert!(budget.turns > 0 && budget.minutes > 0 && budget.cents > 0);
+  }
+
+  #[test]
+  fn session_options_serializes_profile_proxy_navigation_policy_and_webmcp() {
+    let empty = AgentSessionOptions::default();
+    assert!(empty.is_empty());
+    assert_eq!(serde_json::to_value(&empty).unwrap(), json!({}));
+
+    let opts = AgentSessionOptions {
+      profile: Some("signed-in-admin".to_owned()),
+      profile_read_only: true,
+      proxy: Some(crate::api::sessions::ProxyInput {
+        server: "http://proxy.internal:8080".to_owned(),
+        credentials: Some("PROXY_CREDS".to_owned()),
+      }),
+      navigation_policy: Some(ferricheck_core::session::SessionNavigationPolicy {
+        allow_hosts: vec!["*.example.com".to_owned()],
+        deny_hosts: vec!["evil.example.com".to_owned()],
+        block_private_networks: true,
+      }),
+      enable_webmcp: true,
+      ..AgentSessionOptions::default()
+    };
+    assert!(!opts.is_empty());
+    let wire = serde_json::to_value(&opts).unwrap();
+    assert_eq!(wire["profile"], "signed-in-admin");
+    assert_eq!(wire["profileReadOnly"], true);
+    assert_eq!(wire["proxy"]["server"], "http://proxy.internal:8080");
+    assert_eq!(wire["proxy"]["credentials"], "PROXY_CREDS");
+    assert_eq!(wire["navigationPolicy"]["allowHosts"], json!(["*.example.com"]));
+    assert_eq!(wire["navigationPolicy"]["denyHosts"], json!(["evil.example.com"]));
+    assert_eq!(wire["navigationPolicy"]["blockPrivateNetworks"], true);
+    assert_eq!(wire["enableWebmcp"], true);
+
+    let round: AgentSessionOptions = serde_json::from_value(wire).unwrap();
+    assert_eq!(round, opts);
+  }
+
+  #[test]
+  fn output_schema_validation_enforces_size_type_and_data_contract() {
+    let schema = json!({
+      "type": "object",
+      "required": ["orderId", "total"],
+      "properties": {
+        "orderId": { "type": "string", "pattern": "^ORD-[0-9]+$" },
+        "total": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    });
+    assert!(compile_output_schema(&schema).is_ok());
+    assert!(validate_output_data(&schema, &json!({ "orderId": "ORD-42", "total": 19.99 })).is_ok());
+
+    let mismatch = validate_output_data(&schema, &json!({ "orderId": "BAD", "total": -5 })).unwrap_err();
+    assert!(mismatch.contains("orderId") || mismatch.contains("ORD"), "{mismatch}");
+
+    assert!(compile_output_schema(&json!("not-a-schema")).is_err());
+
+    let huge = json!({ "description": "x".repeat(MAX_OUTPUT_SCHEMA_BYTES + 128) });
+    let err = compile_output_schema(&huge).unwrap_err();
+    assert!(err.contains("exceeds maximum size"), "{err}");
   }
 }

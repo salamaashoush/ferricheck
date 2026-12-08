@@ -112,6 +112,9 @@ pub struct AgentRun {
   /// Browser and emulation options the run's session opens with, if any.
   #[serde(default, skip_serializing_if = "AgentSessionOptions::is_empty")]
   pub session_options: AgentSessionOptions,
+  /// Optional JSON Schema validating the structured `data` output of a `task` run.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub output_schema: Option<Value>,
   pub incident_id: Option<Uuid>,
   pub check_id: Option<Uuid>,
   /// The run's browser: an ordinary session, live while the run works.
@@ -198,6 +201,7 @@ impl RunRow {
       location_id: self.location_id,
       tunnel_id: None,
       session_options: AgentSessionOptions::default(),
+      output_schema: None,
       incident_id: self.incident_id,
       check_id: self.check_id,
       session_id: self.session_id,
@@ -403,9 +407,11 @@ pub(crate) async fn one(state: &AppState, access: &ProjectAccess, id: Uuid) -> A
   .fetch_all(&state.db)
   .await?;
   let (tunnel_id, session_options) = agent::load_session_options(&state.db, id).await?;
+  let output_schema = agent::load_output_schema(&state.db, id).await?;
   let mut run = row.into_run(true);
   run.tunnel_id = tunnel_id;
   run.session_options = session_options;
+  run.output_schema = output_schema;
   run.actions = Some(actions);
   Ok(run)
 }
@@ -427,12 +433,18 @@ async fn get_run(
 #[serde(rename_all = "camelCase")]
 #[schema(as = AgentStartInput)]
 pub struct StartInput {
+  /// Run kind (`author` by default, or `task` for autonomous goal-driven browser workflows).
+  #[serde(default)]
+  pub kind: Kind,
   /// What a user should be able to do, in plain words.
   pub goal: String,
   /// Where the journey starts.
   pub url: String,
   /// Where the browser opens and the check is tried.
   pub location_id: Uuid,
+  /// Optional JSON Schema (max 64 KiB) that `task` run structured `data` must satisfy on `finish`.
+  #[serde(default)]
+  pub output_schema: Option<Value>,
   /// Variables the agent may have the runner type into the site, by name:
   /// a password, a one-time code's secret. Their values never reach the
   /// model.
@@ -467,14 +479,29 @@ pub struct StartInput {
   /// Values may reference project variables or secrets as `{{NAME}}`.
   #[serde(default)]
   pub extra_headers: Vec<ferricheck_core::check::Header>,
+  /// Persistent browser profile name (slug) for the agent's session.
+  #[serde(default)]
+  pub profile: Option<String>,
+  /// Start from `profile` without writing state back when the session ends.
+  #[serde(default)]
+  pub profile_read_only: bool,
+  /// Outbound HTTP/SOCKS5 proxy the agent's browser leaves through.
+  #[serde(default)]
+  pub proxy: Option<crate::api::sessions::ProxyInput>,
+  /// Optional browser navigation egress policy enforced by `ferridriver mcp`.
+  #[serde(default)]
+  pub navigation_policy: Option<ferricheck_core::session::SessionNavigationPolicy>,
+  /// Whether Chromium launches with `--enable-features=WebMCP`.
+  #[serde(default)]
+  pub enable_webmcp: bool,
 }
 
-/// Write a check with the agent.
+/// Start an agent run
 ///
-/// Starts an author run: the agent opens a browser at the location, walks
-/// the journey, writes the check, runs it until it passes and proposes it
-/// for approval. Counts against the organization's agent credit, unless it
-/// stored its own Anthropic key.
+/// Starts an author or task agent run: opens a live browser at the location
+/// and either authors a synthetic check (`author`) or completes the user's
+/// goal with optional JSON Schema-validated output (`task`). Counts against
+/// the organization's agent credit, unless it stored its own Anthropic key.
 #[utoipa::path(post, path = "/api/v1/orgs/{org}/projects/{project}/agent-runs", tag = "agent",
   params(("org" = String, Path), ("project" = String, Path)), request_body = StartInput,
   responses((status = 202, body = AgentRun),
@@ -485,7 +512,25 @@ async fn start(
   access: ProjectAccess,
   Json(input): Json<StartInput>,
 ) -> ApiResult<(StatusCode, Json<AgentRun>)> {
-  access.allow(ProjectAction::ChecksEdit)?;
+  match input.kind {
+    Kind::Author => access.allow(ProjectAction::ChecksEdit)?,
+    Kind::Task => access.allow(ProjectAction::SessionsRun)?,
+    Kind::Incident => {
+      return Err(ApiError::invalid(
+        "kind",
+        "start an incident run via the incident's agent endpoint",
+      ));
+    },
+  }
+  if let Some(schema) = &input.output_schema {
+    if input.kind != Kind::Task {
+      return Err(ApiError::invalid(
+        "outputSchema",
+        "outputSchema is only supported for task runs",
+      ));
+    }
+    agent::compile_output_schema(schema).map_err(|msg| ApiError::invalid("outputSchema", msg))?;
+  }
   let goal = non_empty("goal", &input.goal, 2000)?;
   let url = url::Url::parse(input.url.trim()).map_err(|e| ApiError::invalid("url", format!("invalid URL: {e}")))?;
   if !matches!(url.scheme(), "http" | "https") {
@@ -507,33 +552,7 @@ async fn start(
   }
   usable_location(&state, &access, input.location_id).await?;
   if let Some(tunnel) = input.tunnel_id {
-    let usable = crate::api::tunnels::usable(
-      &state,
-      access.project_id,
-      tunnel,
-      crate::auth::Opener::of(&access.actor),
-    )
-    .await?;
-    if !usable {
-      return Err(ApiError::invalid("tunnelId", "the project has no such tunnel"));
-    }
-    // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
-    let ephemeral: Option<bool> =
-      sqlx::query_scalar("SELECT ephemeral FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL")
-        .bind(tunnel)
-        .bind(access.project_id)
-        .fetch_optional(&state.db)
-        .await?;
-    match ephemeral {
-      None => return Err(ApiError::invalid("tunnelId", "the project has no such tunnel")),
-      Some(true) => {
-        return Err(ApiError::invalid(
-          "tunnelId",
-          "use a named tunnel for agent runs; ephemeral tunnels belong to a single CLI session",
-        ));
-      },
-      Some(false) => {},
-    }
+    validate_tunnel(&state, &access, tunnel).await?;
   }
   let session_options = validate_session_options(&state, &input).await?;
   crate::billing::agent::credit(&state, access.org_id).await?;
@@ -546,12 +565,13 @@ async fn start(
     &state,
     (access.org_id, access.project_id),
     &NewRun {
-      kind: Kind::Author,
+      kind: input.kind,
       goal: Some(goal),
       url: Some(url.as_str().to_owned()),
       location: Some(input.location_id),
       tunnel_id: input.tunnel_id,
       session_options,
+      output_schema: input.output_schema,
       credentials: input.credentials,
       incident: None,
       check: None,
@@ -578,26 +598,32 @@ async fn start(
   Ok((StatusCode::ACCEPTED, Json(one(&state, &access, run).await?)))
 }
 
+async fn validate_tunnel(state: &AppState, access: &ProjectAccess, tunnel: Uuid) -> ApiResult<()> {
+  let usable =
+    crate::api::tunnels::usable(state, access.project_id, tunnel, crate::auth::Opener::of(&access.actor)).await?;
+  if !usable {
+    return Err(ApiError::invalid("tunnelId", "the project has no such tunnel"));
+  }
+  // Static SQL with no user input (bound parameters only); keeps SQLX_OFFLINE green until `just prepare`.
+  let ephemeral: Option<bool> =
+    sqlx::query_scalar("SELECT ephemeral FROM tunnels WHERE id = $1 AND project_id = $2 AND closed_at IS NULL")
+      .bind(tunnel)
+      .bind(access.project_id)
+      .fetch_optional(&state.db)
+      .await?;
+  match ephemeral {
+    None => Err(ApiError::invalid("tunnelId", "the project has no such tunnel")),
+    Some(true) => Err(ApiError::invalid(
+      "tunnelId",
+      "use a named tunnel for agent runs; ephemeral tunnels belong to a single CLI session",
+    )),
+    Some(false) => Ok(()),
+  }
+}
+
 async fn validate_session_options(state: &AppState, input: &StartInput) -> ApiResult<AgentSessionOptions> {
   let browser = input.browser.unwrap_or_default();
-  let device = input
-    .device
-    .as_deref()
-    .map(str::trim)
-    .filter(|name| !name.is_empty())
-    .map(str::to_owned);
-  if let Some(ref name) = device {
-    if !crate::api::editor::is_device(name) {
-      return Err(ApiError::invalid("device", format!("no device is called {name}")));
-    }
-    let is_mobile = crate::api::editor::device(name).is_some_and(|dev| dev.is_mobile);
-    if browser == BrowserName::Firefox && is_mobile {
-      return Err(ApiError::invalid(
-        "device",
-        "Firefox has no phone's mobile viewport to emulate; open this device on Chromium or WebKit",
-      ));
-    }
-  }
+  let device = validate_device(browser, input.device.as_deref())?;
   if let Some(viewport) = input.viewport
     && !((200..=4000).contains(&viewport.width) && (200..=4000).contains(&viewport.height))
   {
@@ -606,48 +632,30 @@ async fn validate_session_options(state: &AppState, input: &StartInput) -> ApiRe
       "the viewport must be between 200 and 4000 pixels each way",
     ));
   }
-  let locale = match input.locale.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-    Some(locale) => {
-      if !ferricheck_core::recording::is_bcp47_locale(locale) {
-        return Err(ApiError::invalid(
-          "locale",
-          format!("{locale} is not a locale such as en-GB"),
-        ));
-      }
-      Some(locale.to_owned())
-    },
-    None => None,
-  };
-  let timezone = match input.timezone.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-    Some(zone) => {
-      if zone.len() > 64
-        || zone.contains(char::is_whitespace)
-        || !crate::api::types::known_time_zone(&state.db, zone).await?
-      {
-        return Err(ApiError::invalid(
-          "timezone",
-          format!("{zone} is not a known time zone such as Europe/Berlin"),
-        ));
-      }
-      Some(zone.to_owned())
-    },
-    None => None,
-  };
-  if let Some(geo) = input.geolocation {
-    let lat_ok = geo.latitude.is_finite() && (-90.0..=90.0).contains(&geo.latitude);
-    let lon_ok = geo.longitude.is_finite() && (-180.0..=180.0).contains(&geo.longitude);
-    let acc_ok = geo
-      .accuracy
-      .is_none_or(|a| a.is_finite() && (0.0..=1_000_000.0).contains(&a));
-    if !(lat_ok && lon_ok && acc_ok) {
-      return Err(ApiError::invalid(
-        "geolocation",
-        "latitude must be between -90 and 90, longitude between -180 and 180, and accuracy between 0 and 1000000",
-      ));
-    }
-  }
+  let locale = validate_locale(input.locale.as_deref())?;
+  let timezone = validate_timezone(state, input.timezone.as_deref()).await?;
+  validate_geolocation(input.geolocation)?;
   let extra_headers = ferricheck_core::session::validate_extra_headers(&input.extra_headers)
     .map_err(|message| ApiError::invalid("extraHeaders", message))?;
+  let profile = validate_profile(input.profile.as_deref())?;
+  let proxy = match &input.proxy {
+    Some(proxy) => {
+      if input.tunnel_id.is_some() {
+        return Err(ApiError::invalid(
+          "proxy",
+          "a session leaves through a tunnel or a proxy, not both",
+        ));
+      }
+      validate_proxy_input(proxy)?;
+      Some(proxy.clone())
+    },
+    None => None,
+  };
+  let navigation_policy = input
+    .navigation_policy
+    .as_ref()
+    .map(validate_navigation_policy)
+    .transpose()?;
   Ok(AgentSessionOptions {
     browser: input.browser,
     device,
@@ -657,6 +665,151 @@ async fn validate_session_options(state: &AppState, input: &StartInput) -> ApiRe
     timezone,
     geolocation: input.geolocation,
     extra_headers,
+    profile,
+    profile_read_only: input.profile_read_only,
+    proxy,
+    navigation_policy,
+    enable_webmcp: input.enable_webmcp,
+  })
+}
+
+fn validate_device(browser: BrowserName, raw: Option<&str>) -> ApiResult<Option<String>> {
+  let Some(name) = raw.map(str::trim).filter(|name| !name.is_empty()) else {
+    return Ok(None);
+  };
+  if !crate::api::editor::is_device(name) {
+    return Err(ApiError::invalid("device", format!("no device is called {name}")));
+  }
+  let is_mobile = crate::api::editor::device(name).is_some_and(|dev| dev.is_mobile);
+  if browser == BrowserName::Firefox && is_mobile {
+    return Err(ApiError::invalid(
+      "device",
+      "Firefox has no phone's mobile viewport to emulate; open this device on Chromium or WebKit",
+    ));
+  }
+  Ok(Some(name.to_owned()))
+}
+
+fn validate_locale(raw: Option<&str>) -> ApiResult<Option<String>> {
+  let Some(locale) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+    return Ok(None);
+  };
+  if !ferricheck_core::recording::is_bcp47_locale(locale) {
+    return Err(ApiError::invalid(
+      "locale",
+      format!("{locale} is not a locale such as en-GB"),
+    ));
+  }
+  Ok(Some(locale.to_owned()))
+}
+
+async fn validate_timezone(state: &AppState, raw: Option<&str>) -> ApiResult<Option<String>> {
+  let Some(zone) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+    return Ok(None);
+  };
+  if zone.len() > 64
+    || zone.contains(char::is_whitespace)
+    || !crate::api::types::known_time_zone(&state.db, zone).await?
+  {
+    return Err(ApiError::invalid(
+      "timezone",
+      format!("{zone} is not a known time zone such as Europe/Berlin"),
+    ));
+  }
+  Ok(Some(zone.to_owned()))
+}
+
+fn validate_geolocation(geo: Option<Geolocation>) -> ApiResult<()> {
+  let Some(geo) = geo else {
+    return Ok(());
+  };
+  let lat_ok = geo.latitude.is_finite() && (-90.0..=90.0).contains(&geo.latitude);
+  let lon_ok = geo.longitude.is_finite() && (-180.0..=180.0).contains(&geo.longitude);
+  let acc_ok = geo
+    .accuracy
+    .is_none_or(|a| a.is_finite() && (0.0..=1_000_000.0).contains(&a));
+  if !(lat_ok && lon_ok && acc_ok) {
+    return Err(ApiError::invalid(
+      "geolocation",
+      "latitude must be between -90 and 90, longitude between -180 and 180, and accuracy between 0 and 1000000",
+    ));
+  }
+  Ok(())
+}
+
+fn validate_profile(raw: Option<&str>) -> ApiResult<Option<String>> {
+  match raw.map(str::trim).filter(|name| !name.is_empty()) {
+    Some(name) if crate::api::browser_files::valid_file_name(name) => Ok(Some(name.to_owned())),
+    Some(_) => Err(ApiError::invalid(
+      "profile",
+      "profile name must be letters, digits, hyphens, dots or underscores (at most 64 characters)",
+    )),
+    None => Ok(None),
+  }
+}
+
+fn validate_proxy_input(input: &crate::api::sessions::ProxyInput) -> ApiResult<()> {
+  let field = "proxy.server";
+  let parsed =
+    url::Url::parse(input.server.trim()).map_err(|e| ApiError::invalid(field, format!("not a proxy address: {e}")))?;
+  if ferricheck_core::session::ProxyScheme::parse(parsed.scheme()).is_none() {
+    return Err(ApiError::invalid(
+      field,
+      "a proxy is http://host:port or socks5://host:port",
+    ));
+  }
+  if !parsed.username().is_empty() || parsed.password().is_some() {
+    return Err(ApiError::invalid(
+      field,
+      "put the proxy's credentials in a secret variable and name it in proxy.credentials",
+    ));
+  }
+  if !matches!(parsed.path(), "" | "/") || parsed.query().is_some() || parsed.fragment().is_some() {
+    return Err(ApiError::invalid(field, "a proxy address is host and port alone"));
+  }
+  if parsed.host_str().is_none() {
+    return Err(ApiError::invalid(field, "the proxy address names no host"));
+  }
+  if parsed.port().is_none() {
+    return Err(ApiError::invalid(
+      field,
+      "name the proxy's port, as in http://proxy.example.com:8080",
+    ));
+  }
+  Ok(())
+}
+
+pub(crate) fn validate_navigation_policy(
+  policy: &ferricheck_core::session::SessionNavigationPolicy,
+) -> ApiResult<ferricheck_core::session::SessionNavigationPolicy> {
+  const MAX_POLICY_HOSTS: usize = 100;
+  let clean_hosts = |field: &str, hosts: &[String]| -> ApiResult<Vec<String>> {
+    let mut out = Vec::with_capacity(hosts.len());
+    for host in hosts {
+      let trimmed = host.trim();
+      if trimmed.is_empty() {
+        continue;
+      }
+      if trimmed.len() > 253 || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(ApiError::invalid(
+          field,
+          format!("invalid host pattern '{trimmed}' in navigationPolicy"),
+        ));
+      }
+      out.push(trimmed.to_owned());
+    }
+    if out.len() > MAX_POLICY_HOSTS {
+      return Err(ApiError::invalid(
+        field,
+        format!("at most {MAX_POLICY_HOSTS} host patterns"),
+      ));
+    }
+    Ok(out)
+  };
+  Ok(ferricheck_core::session::SessionNavigationPolicy {
+    allow_hosts: clean_hosts("navigationPolicy.allowHosts", &policy.allow_hosts)?,
+    deny_hosts: clean_hosts("navigationPolicy.denyHosts", &policy.deny_hosts)?,
+    block_private_networks: policy.block_private_networks,
   })
 }
 
@@ -853,6 +1006,7 @@ async fn start_incident(
       location: row.location,
       tunnel_id,
       session_options,
+      output_schema: None,
       credentials: Vec::new(),
       incident: Some(incident),
       check: row.check_id,

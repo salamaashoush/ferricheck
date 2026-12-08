@@ -284,6 +284,7 @@ struct Driver {
   kind: Kind,
   tunnel_id: Option<Uuid>,
   session_options: super::AgentSessionOptions,
+  output_schema: Option<Value>,
   session_id: Option<Uuid>,
   key: Option<Uuid>,
   inproc: Option<Inproc>,
@@ -310,6 +311,7 @@ impl Driver {
       .fetch_one(&state.db)
       .await?;
     let (tunnel_id, session_options) = super::load_session_options(&state.db, id).await?;
+    let output_schema = super::load_output_schema(&state.db, id).await?;
     Ok(Self {
       state: state.clone(),
       id,
@@ -317,6 +319,7 @@ impl Driver {
       project: row.project_id,
       tunnel_id,
       session_options,
+      output_schema,
       session_id: session,
       browser: session.map(|session| Browser::new(&row.org_slug, &row.project_slug, session)),
       org_slug: row.org_slug,
@@ -416,10 +419,12 @@ impl Driver {
     let system = match self.kind {
       Kind::Author => super::prompts::AUTHOR_SYSTEM.as_str(),
       Kind::Incident => super::prompts::INCIDENT_SYSTEM.as_str(),
+      Kind::Task => super::prompts::TASK_SYSTEM.as_str(),
     };
     let first = match self.kind {
       Kind::Author => author_brief(row, self.tunnel_id),
       Kind::Incident => self.incident_brief(row).await?,
+      Kind::Task => task_brief(row, self.tunnel_id, self.output_schema.as_ref()),
     };
     self
       .save(json!({
@@ -706,7 +711,7 @@ impl Driver {
     };
     match self.kind {
       Kind::Author if self.proposed_check().await? => self.finish(Over::Succeeded, "completed", summary).await,
-      Kind::Author => self.finish(Over::Failed, "incomplete", summary).await,
+      Kind::Author | Kind::Task => self.finish(Over::Failed, "incomplete", summary).await,
       Kind::Incident => self.finish(Over::Succeeded, "completed", summary).await,
     }
   }
@@ -744,6 +749,11 @@ impl Driver {
         (Kind::Author, Some("cannot")) => self.finish(Over::Failed, "impossible", summary).await?,
         (Kind::Author, _) => self.finish(Over::Failed, "incomplete", summary).await?,
         (Kind::Incident, _) => self.finish(Over::Succeeded, "completed", summary).await?,
+        (Kind::Task, _) => match finish.input["verdict"].as_str() {
+          Some("pass") => self.finish(Over::Succeeded, "completed", summary).await?,
+          Some("needs_human") => self.finish(Over::Stopped, "needs_human", summary).await?,
+          _ => self.finish(Over::Failed, "failed", summary).await?,
+        },
       }
       return Ok(Next::Done);
     }
@@ -1054,6 +1064,15 @@ impl Driver {
 
   async fn harness(&mut self, row: &Row, call: &Pending) -> anyhow::Result<ToolResult> {
     match call.name.as_str() {
+      "finish" if self.kind == Kind::Task => match validate_task_finish(&call.input, self.output_schema.as_ref()) {
+        Ok(task_result) => {
+          self.save(json!({ "result": task_result })).await?;
+          Ok(ToolResult::ok("Finishing."))
+        },
+        Err(reason) => Ok(ToolResult::error(format!(
+          "finish rejected: {reason}. Fix your arguments and call finish again."
+        ))),
+      },
       "finish" => Ok(ToolResult::ok("Finishing.")),
       "fill_secret" => self.fill_secret(row, call).await,
       "recent_changes" => self.recent_changes(row).await,
@@ -1616,20 +1635,64 @@ fn author_brief(row: &Row, tunnel_id: Option<Uuid>) -> String {
   )
 }
 
-pub(super) async fn open_session(
-  state: &AppState,
-  inproc: &Inproc,
-  (org, project): (&str, &str),
-  (location, url, seconds): (Uuid, Option<&str>, i32),
+fn task_brief(row: &Row, tunnel_id: Option<Uuid>, output_schema: Option<&Value>) -> String {
+  let credentials = if row.credentials.is_empty() {
+    "none were given".to_owned()
+  } else {
+    row.credentials.join(", ")
+  };
+  let tunnel = tunnel_id.map_or_else(String::new, |id| format!("\nTunnel id: {id}"));
+  let schema_section = output_schema.map_or_else(String::new, |schema| {
+    let rendered = serde_json::to_string_pretty(schema).unwrap_or_else(|_| schema.to_string());
+    format!(
+      "\n\nOutput JSON Schema (your `finish` call's `data` field MUST match this schema):\n```json\n{rendered}\n```"
+    )
+  });
+  format!(
+    "Goal: {}\nStart URL: {}{tunnel}\nBrowser session id for request_human: {}\nVariables you may type with \
+     fill_secret: {credentials}{schema_section}\n\nThe browser is open on the start URL. Complete the goal and call \
+     finish.",
+    row.goal.as_deref().unwrap_or_default(),
+    row.url.as_deref().unwrap_or_default(),
+    row
+      .session_id
+      .map_or_else(|| "none".to_owned(), |session| session.to_string()),
+  )
+}
+
+/// Validates the `finish` tool input for a `Kind::Task` run and builds the
+/// persisted `{ verdict, summary, data }` result object.
+fn validate_task_finish(input: &Value, output_schema: Option<&Value>) -> Result<Value, String> {
+  let verdict = input["verdict"]
+    .as_str()
+    .filter(|v| matches!(*v, "pass" | "fail" | "needs_human"))
+    .ok_or_else(|| "verdict must be one of 'pass', 'fail', or 'needs_human'".to_owned())?;
+  let summary = input["summary"]
+    .as_str()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .ok_or_else(|| "summary must be a non-empty string".to_owned())?;
+  let data = input.get("data").cloned().unwrap_or(Value::Null);
+  if let Some(schema) = output_schema
+    && (verdict == "pass" || !data.is_null())
+  {
+    super::validate_output_data(schema, &data).map_err(|err| format!("data failed output_schema validation: {err}"))?;
+  }
+  Ok(json!({
+    "verdict": verdict,
+    "summary": summary,
+    "data": data,
+  }))
+}
+
+fn build_session_body(
+  location: Uuid,
+  url: Option<&str>,
+  max_seconds: u32,
+  idle: u32,
   tunnel_id: Option<Uuid>,
   options: &super::AgentSessionOptions,
-) -> Result<Uuid, Refused> {
-  let longest = sqlx::query_scalar!("SELECT plan FROM organizations WHERE slug = $1", org)
-    .fetch_one(&state.db)
-    .await
-    .map_or(3600, |plan| state.effective_limits(&plan).max_session_seconds);
-  let max_seconds = u32::try_from(seconds).unwrap_or(1800).saturating_add(300).min(longest);
-  let idle = 600.min(max_seconds.saturating_sub(1)).max(1);
+) -> Value {
   let host = url
     .and_then(|url| url::Url::parse(url).ok())
     .and_then(|url| url.host_str().map(str::to_owned))
@@ -1667,6 +1730,39 @@ pub(super) async fn open_session(
   if !options.extra_headers.is_empty() {
     body["extraHeaders"] = json!(&options.extra_headers);
   }
+  if let Some(profile) = &options.profile {
+    body["profile"] = json!(profile);
+  }
+  if options.profile_read_only {
+    body["profileReadOnly"] = json!(true);
+  }
+  if let Some(proxy) = &options.proxy {
+    body["proxy"] = json!(proxy);
+  }
+  if let Some(navigation_policy) = &options.navigation_policy {
+    body["navigationPolicy"] = json!(navigation_policy);
+  }
+  if options.enable_webmcp {
+    body["enableWebmcp"] = json!(true);
+  }
+  body
+}
+
+pub(super) async fn open_session(
+  state: &AppState,
+  inproc: &Inproc,
+  (org, project): (&str, &str),
+  (location, url, seconds): (Uuid, Option<&str>, i32),
+  tunnel_id: Option<Uuid>,
+  options: &super::AgentSessionOptions,
+) -> Result<Uuid, Refused> {
+  let longest = sqlx::query_scalar!("SELECT plan FROM organizations WHERE slug = $1", org)
+    .fetch_one(&state.db)
+    .await
+    .map_or(3600, |plan| state.effective_limits(&plan).max_session_seconds);
+  let max_seconds = u32::try_from(seconds).unwrap_or(1800).saturating_add(300).min(longest);
+  let idle = 600.min(max_seconds.saturating_sub(1)).max(1);
+  let body = build_session_body(location, url, max_seconds, idle, tunnel_id, options);
   let answer = inproc
     .call(
       Method::POST,
@@ -2086,5 +2182,94 @@ mod tests {
     let anthropic_req = request(&row, Effort::Medium, Provider::Anthropic);
     let anthropic_first_result = anthropic_req["messages"][2]["content"][0]["content"].as_str().unwrap();
     assert!(anthropic_first_result.starts_with("1-"));
+  }
+
+  #[test]
+  fn validate_task_finish_validates_output_schema_and_allows_self_correction() {
+    let schema = json!({
+      "type": "object",
+      "required": ["price", "inStock"],
+      "properties": {
+        "price": { "type": "number" },
+        "inStock": { "type": "boolean" }
+      }
+    });
+
+    // Valid pass with matching data persists { verdict, summary, data }.
+    let ok = validate_task_finish(
+      &json!({
+        "verdict": "pass",
+        "summary": "Verified product availability.",
+        "data": { "price": 29.5, "inStock": true }
+      }),
+      Some(&schema),
+    )
+    .unwrap();
+    assert_eq!(ok["verdict"], "pass");
+    assert_eq!(ok["summary"], "Verified product availability.");
+    assert_eq!(ok["data"], json!({ "price": 29.5, "inStock": true }));
+
+    // Schema mismatch returns a descriptive error so the agent can self-correct.
+    let err = validate_task_finish(
+      &json!({
+        "verdict": "pass",
+        "summary": "Extracted price",
+        "data": { "price": "not-a-number" }
+      }),
+      Some(&schema),
+    )
+    .unwrap_err();
+    assert!(err.contains("output_schema validation"), "{err}");
+
+    // Missing data when verdict == "pass" fails schema validation.
+    let missing_data =
+      validate_task_finish(&json!({ "verdict": "pass", "summary": "Done" }), Some(&schema)).unwrap_err();
+    assert!(missing_data.contains("output_schema validation"), "{missing_data}");
+
+    // Failure or needs_human with no data is allowed so the run can stop cleanly.
+    let needs_human = validate_task_finish(
+      &json!({ "verdict": "needs_human", "summary": "Blocked by CAPTCHA" }),
+      Some(&schema),
+    )
+    .unwrap();
+    assert_eq!(needs_human["verdict"], "needs_human");
+    assert_eq!(needs_human["data"], Value::Null);
+
+    // Invalid verdict is rejected.
+    assert!(validate_task_finish(&json!({ "verdict": "maybe", "summary": "x" }), None).is_err());
+  }
+
+  #[test]
+  fn task_brief_and_build_session_body_forward_new_options() {
+    let row = dummy_row(None);
+    let schema = json!({ "type": "object", "required": ["ok"] });
+    let brief = task_brief(&row, None, Some(&schema));
+    assert!(brief.contains("verify checkout"));
+    assert!(brief.contains("Output JSON Schema"));
+    assert!(brief.contains("\"required\""));
+
+    let opts = super::super::AgentSessionOptions {
+      profile: Some("staging-auth".to_owned()),
+      profile_read_only: true,
+      proxy: Some(crate::api::sessions::ProxyInput {
+        server: "socks5://proxy.internal:1080".to_owned(),
+        credentials: Some("SOCKS_AUTH".to_owned()),
+      }),
+      navigation_policy: Some(ferricheck_core::session::SessionNavigationPolicy {
+        allow_hosts: vec!["shop.example.com".to_owned()],
+        deny_hosts: vec![],
+        block_private_networks: true,
+      }),
+      enable_webmcp: true,
+      ..super::super::AgentSessionOptions::default()
+    };
+    let body = build_session_body(Uuid::nil(), Some("https://shop.example.com"), 900, 300, None, &opts);
+    assert_eq!(body["profile"], "staging-auth");
+    assert_eq!(body["profileReadOnly"], true);
+    assert_eq!(body["proxy"]["server"], "socks5://proxy.internal:1080");
+    assert_eq!(body["proxy"]["credentials"], "SOCKS_AUTH");
+    assert_eq!(body["navigationPolicy"]["allowHosts"], json!(["shop.example.com"]));
+    assert_eq!(body["navigationPolicy"]["blockPrivateNetworks"], true);
+    assert_eq!(body["enableWebmcp"], true);
   }
 }

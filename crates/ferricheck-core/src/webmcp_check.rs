@@ -94,9 +94,13 @@ pub struct WebmcpCheckConfig {
   /// Fail when the page advertises any tool not listed in `expectedTools`.
   #[serde(default, skip_serializing_if = "is_false")]
   pub forbid_unlisted_tools: bool,
-  /// Optional read-only tool calls to execute and assert on.
+  /// Optional tool calls to execute and assert on.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub tool_calls: Vec<WebmcpCallAssertion>,
+  /// Allow invoking non-read-only / consequential tools in `toolCalls` (default `false`
+  /// preserves strict read-only safety; enable explicitly for staging checks).
+  #[serde(default, skip_serializing_if = "is_false")]
+  pub allow_consequential: bool,
   /// Optional async JS snippet run after navigation before discovering tools (`page`, `context`, `browser` in scope).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub setup_script: Option<String>,
@@ -351,6 +355,8 @@ mod tests {
     };
     assert!(cfg.all_frames);
     assert!(cfg.forbid_unlisted_tools);
+    assert!(!cfg.allow_consequential);
+    assert!(checked.body().get("allowConsequential").is_none());
     assert_eq!(
       cfg.expected_tools[0].expected_input_schema_sha256.as_deref(),
       Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
@@ -457,5 +463,22 @@ mod tests {
     assert!(err.contains("annotation readOnly expected true, got false"));
     assert!(err.contains("annotation consequential expected false, got true"));
     assert!(err.contains("input schema drifted"));
+  }
+
+  #[test]
+  fn allow_consequential_opt_in_round_trips() {
+    let checked = parse_config(&serde_json::json!({
+      "url": "https://staging.example.com/",
+      "allowConsequential": true,
+      "toolCalls": [{ "name": "place_test_order", "arguments": { "dryRun": true } }]
+    }))
+    .unwrap();
+    let CheckConfig::Webmcp(cfg) = &checked else {
+      panic!("expected webmcp config");
+    };
+    assert!(cfg.allow_consequential);
+    assert_eq!(checked.body()["allowConsequential"], true);
+    let round = CheckConfig::from_parts(crate::CheckKind::Webmcp, checked.body()).unwrap();
+    assert_eq!(round, checked);
   }
 }
