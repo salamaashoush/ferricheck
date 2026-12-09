@@ -677,12 +677,13 @@ test('opens the shop', async ({{ page, browserName }}) => {{
     let mut browsers = seen(&run);
     browsers.sort();
     assert_eq!(browsers, ["chromium", "firefox", "webkit"]);
-    let titles: Vec<&str> = run["detail"]["tests"]
+    let mut titles: Vec<&str> = run["detail"]["tests"]
       .as_array()
       .unwrap()
       .iter()
       .map(|t| t["title"].as_str().unwrap())
       .collect();
+    titles.sort_unstable();
     assert_eq!(
       titles,
       [
