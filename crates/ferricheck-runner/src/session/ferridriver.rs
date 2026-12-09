@@ -16,11 +16,11 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use bytes::{BufMut as _, Bytes, BytesMut};
-use ferricheck_core::Viewport;
 use ferricheck_core::recording::{
   FRAME_HEADER, PageList, PageTab, RecordedStep, RecorderCommand, RecorderMode, RunnerEvent, is_secret_name,
 };
 use ferricheck_core::session::{FRAME_TAG, RecordedSecret, SessionTask};
+use ferricheck_core::{BrowserName, Viewport};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
@@ -86,9 +86,17 @@ pub(crate) enum Bind<'a> {
 
 /// The host's ferridriver config: the page it opens takes the session's
 /// viewport, as a check's would.
+///
+/// Headed `WebKit` on Wayland (`wlandr`) rejects `Emulation.setDeviceMetricsOverride`
+/// during initial page creation (`protocol error: Failed to resize window`) before
+/// its GTK window finishes its first compositor configure; passing `viewport: null`
+/// lets the window open cleanly, and any explicit viewport is applied right after
+/// via `page.setViewportSize`.
 pub(super) fn host_config(task: &SessionTask, extra_headers: &[(String, String)], headed: bool) -> serde_json::Value {
   let mut browser = json!({ "headless": !headed });
-  if let Some(viewport) = task.viewport {
+  if headed && task.browser == BrowserName::Webkit {
+    browser["viewport"] = serde_json::Value::Null;
+  } else if let Some(viewport) = task.viewport {
     browser["viewport"] = json!({ "width": viewport.width, "height": viewport.height });
   }
   // The device's screen as context options, so the recording's pages,
@@ -1207,5 +1215,15 @@ mod tests {
       with["mcp"]["browser"]["extraHTTPHeaders"]["X-WAF-Bypass"],
       "token-value"
     );
+
+    let webkit_task: SessionTask = serde_json::from_value(json!({
+      "sessionId": Uuid::nil(), "kind": "ferridriver", "browser": "webkit",
+      "viewport": { "width": 1024, "height": 768 }, "maxSeconds": 900, "idleSeconds": 300,
+    }))
+    .unwrap();
+    let webkit_headless = host_config(&webkit_task, &[], false);
+    assert_eq!(webkit_headless["mcp"]["browser"]["viewport"]["width"], 1024);
+    let webkit_headed = host_config(&webkit_task, &[], true);
+    assert_eq!(webkit_headed["mcp"]["browser"]["viewport"], serde_json::Value::Null);
   }
 }

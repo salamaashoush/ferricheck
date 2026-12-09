@@ -128,6 +128,7 @@ export default {
           ANTHROPIC_API_KEY: "e2e",
           FERRICHECK_AI_URL: modelUrl,
           // A hosted install: plans are bought, browser minutes metered.
+          FERRICHECK_EDITION: "cloud",
           STRIPE_SECRET_KEY: "sk_test_e2e",
           STRIPE_WEBHOOK_SECRET,
           STRIPE_API_BASE: stripeUrl,

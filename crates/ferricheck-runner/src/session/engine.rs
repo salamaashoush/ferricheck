@@ -633,6 +633,9 @@ pub(crate) struct Watching<'a> {
   pub host: Option<&'a super::ferridriver::Session>,
   /// Initial emulation overrides configured on the session.
   pub emulation: AppliedEmulation,
+  /// Apply `emulation.viewport` after opening the page (needed for headed
+  /// `WebKit` on Wayland, where `host_config` starts with `viewport: null`).
+  pub apply_initial_viewport: bool,
   /// Rendered extra HTTP headers configured on the session.
   pub extra_headers: Arc<Vec<(String, String)>>,
 }
@@ -692,8 +695,14 @@ pub(crate) async fn watch(
   watching: Watching<'_>,
   done: oneshot::Sender<anyhow::Result<()>>,
 ) -> anyhow::Result<(Input, Scripts)> {
-  if watching.emulation.color_scheme.is_some() || watching.emulation.geolocation.is_some() {
+  let initial_viewport = watching
+    .apply_initial_viewport
+    .then_some(watching.emulation.viewport)
+    .flatten();
+  if initial_viewport.is_some() || watching.emulation.color_scheme.is_some() || watching.emulation.geolocation.is_some()
+  {
     let initial = SetEmulation {
+      viewport: initial_viewport,
       color_scheme: watching.emulation.color_scheme,
       geolocation: watching.emulation.geolocation,
       ..SetEmulation::default()

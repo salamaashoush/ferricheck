@@ -653,6 +653,7 @@ async fn watch_engine(
       observer: recorder.map(evidence::Recorder::observer),
       host: served.host.as_ref(),
       emulation,
+      apply_initial_viewport: served.wland_url.is_some() && task.browser == BrowserName::Webkit,
       extra_headers,
     },
     watched_tx,

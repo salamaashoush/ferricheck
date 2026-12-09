@@ -38,8 +38,10 @@ async function act(path: string, { org, plan, seconds, domain, hours }: Request,
     return rows.count > 0 ? 204 : 404;
   }
   if (path === "/plan") {
-    const rows = await sql`UPDATE organizations SET assigned_plan = ${plan === "free" ? null : (plan ?? null)}
-                           WHERE slug = ${org}`;
+    const rows = await sql`
+        INSERT INTO organization_billing (org_id, assigned_plan)
+        SELECT id, ${plan === "free" ? null : (plan ?? null)} FROM organizations WHERE slug = ${org}
+        ON CONFLICT (org_id) DO UPDATE SET assigned_plan = EXCLUDED.assigned_plan`;
     return rows.count === 1 ? 204 : 404;
   }
   if (path === "/domain" && domain) {
