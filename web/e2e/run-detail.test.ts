@@ -125,7 +125,7 @@ test.describe('account', () => {
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByText("First attempt")).toBeVisible();
   await expect(sheet.getByText("Welcome back, Salama").first()).toBeVisible();
-  const trace = sheet.getByRole("link", { name: /Trace/ });
+  const trace = sheet.getByRole("link", { name: "Open in new tab" });
   await expect(trace).toHaveAttribute("href", new RegExp(`runs%2F${run!.id}%2Fartifacts%2Ftrace-2\\.zip`));
   await sheet.getByRole("link", { name: "History across runs" }).click();
   await expect(page.getByRole("heading", { name: "account › shows a welcome banner" })).toBeVisible();

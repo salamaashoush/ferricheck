@@ -282,7 +282,7 @@ test("creating a project from the switcher lands on its empty overview", async (
   await dialog.getByRole("button", { name: "Create project" }).click();
 
   await expect(page).toHaveURL(new RegExp(`/${org}/payments-api$`));
-  await expect(page.getByRole("heading", { level: 3, name: "Monitor something" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Monitor something" })).toBeVisible();
   await page.getByRole("tab", { name: "From code" }).click();
   await expect(page.getByText("ferricheck init --project payments-api")).toBeVisible();
   await expect(switcherOf(page, "Payments API")).toBeVisible();

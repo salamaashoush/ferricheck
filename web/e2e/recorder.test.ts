@@ -43,7 +43,7 @@ test("a recording made in the browser becomes a check that passes", async ({ pag
   await expect
     .poll(() => painted(page.getByRole("application", { name: /The page at / })), { timeout: 30000 })
     .toBe(true);
-  await page.getByRole("button", { name: "URL" }).click();
+  await page.getByRole("button", { name: "URL", exact: true }).click();
   await expect(steps).toContainText("toHaveURL");
   await page.getByRole("button", { name: "Title" }).click();
   await expect(steps).toContainText("toHaveTitle");

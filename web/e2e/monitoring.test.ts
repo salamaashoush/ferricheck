@@ -4,7 +4,7 @@ import { apiHost, apiUrl, open, signUp, unique } from "./support";
 test("a failing check opens an incident that can be acknowledged", async ({ page }) => {
   const org = await signUp(page, "Incidents");
   await open(page, `/${org}/web/checks/new`);
-  await page.getByRole("link", { name: /^HTTP/ }).click();
+  await page.getByRole("link", { name: /^HTTP/ }).first().click();
   await page.getByLabel("Name").fill("Missing page");
   await page.getByLabel("URL").fill(`${apiUrl}/does-not-exist`);
 
@@ -26,7 +26,7 @@ test("quick start monitors a site in one step", async ({ page }) => {
   const org = await signUp(page, "Quick");
   await page.getByLabel("Address to monitor").fill(`${apiUrl}/healthz`);
   await page.getByLabel("Also track its Core Web Vitals every hour").uncheck();
-  await page.getByRole("button", { name: "Monitor" }).click();
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
   // The overview lists the new check in its Checks table. The setup guide
   // names it too, but only until the first run passes, which may already
   // have happened.
@@ -41,7 +41,7 @@ test("a published status page shows its components", async ({ page }) => {
   const org = await signUp(page, "Status");
   await page.getByLabel("Address to monitor").fill(`${apiUrl}/healthz`);
   await page.getByLabel("Also track its Core Web Vitals every hour").uncheck();
-  await page.getByRole("button", { name: "Monitor" }).click();
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
   // The overview lists the new check in its Checks table. The setup guide
   // names it too, but only until the first run passes, which may already
   // have happened.

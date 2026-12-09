@@ -189,19 +189,24 @@ test("admins see everyone's agents, and their policy stops and narrows them at o
 
 test("Connect an agent opens from Create and from Find at both levels", async ({ page }) => {
   const org = await signUp(page, "Connect");
-  for (const path of [`/${org}`, `/${org}/web/checks`]) {
+  for (const [path, mcpPath] of [
+    [`/${org}`, `/mcp/${org}`],
+    [`/${org}/web/checks`, `/mcp/${org}/web`],
+  ] as const) {
     await open(page, path);
     await page.getByRole("banner").getByRole("button", { name: "Create" }).click();
-    await page.getByRole("menuitem", { name: "Connect an agent…" }).click();
+    await page.getByRole("menuitem", { name: "Connect an agent" }).click();
     const dialog = page.getByRole("dialog", { name: "Connect an agent" });
     await expect(dialog).toBeVisible();
     const origin = new URL(page.url()).origin;
-    await expect(dialog.getByText(`claude mcp add --transport http ferricheck ${origin}/mcp`)).toBeVisible();
+    await expect(
+      dialog.getByText(`claude mcp add --transport http ferricheck "${origin}${mcpPath}?compact=true"`),
+    ).toBeVisible();
     await dialog.getByRole("tab", { name: "ferricheck CLI" }).click();
     await expect(dialog.getByText(`ferricheck login --url ${origin}`)).toBeVisible();
     for (const tab of ["Cursor", "VS Code", "Other clients"]) {
       await dialog.getByRole("tab", { name: tab }).click();
-      await expect(dialog.getByText(`${origin}/mcp`).first()).toBeVisible();
+      await expect(dialog.getByText(`${origin}${mcpPath}?compact=true`).first()).toBeVisible();
     }
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();

@@ -1,4 +1,9 @@
 import { docsEntries } from "../src/docs/nav";
+import cliReference from "../src/docs/reference/cli.json";
+import serverReference from "../src/docs/reference/server.json";
+import openapiDoc from "../src/api/openapi.json";
+import mcpReference from "../src/docs/reference/mcp.json";
+import ferricheckTomlSchema from "../src/docs/reference/ferricheck-toml.json";
 import type { Response } from "@ferridriver/test";
 import { expect, open, ready, sidebarOf, signUp, test } from "./support";
 
@@ -236,7 +241,7 @@ test("/api/docs, once a blank page under the web app's CSP, opens the docs' API 
 });
 
 test("the CLI reference lists every command and every option the CLI defines", async ({ page }) => {
-  const reference = (await import("../src/docs/reference/cli.json")).default as unknown as { commands: Command[] };
+  const reference = cliReference as unknown as { commands: Command[] };
   await open(page, "/docs/cli");
   for (const command of reference.commands) {
     await expect(page.getByRole("link", { name: `ferricheck ${command.path.join(" ")}`, exact: true })).toBeVisible();
@@ -259,18 +264,22 @@ test("the CLI reference lists every command and every option the CLI defines", a
 });
 
 test("the operator reference lists every command of ferricheck-server, apart from the CLI's", async ({ page }) => {
-  const reference = (await import("../src/docs/reference/server.json")).default as unknown as { commands: Command[] };
-  const cli = (await import("../src/docs/reference/cli.json")).default as unknown as { commands: Command[] };
+  const reference = serverReference as unknown as { commands: Command[] };
+  const cli = cliReference as unknown as { commands: Command[] };
   await open(page, "/docs/server");
   await expect(page.getByRole("heading", { level: 1, name: "ferricheck-server" })).toBeVisible();
   for (const command of reference.commands) {
     await expect(
       page.getByRole("link", { name: `ferricheck-server ${command.path.join(" ")}`, exact: true }),
     ).toBeVisible();
-    expect(
-      cli.commands.map((c) => c.path[0]),
-      "the CLI leaves it to the server",
-    ).not.toContain(command.path[0]);
+    // `migrate` is intentionally shared (`ferricheck migrate` converts external
+    // monitoring configs; `ferricheck-server migrate` runs DB migrations).
+    if (command.path[0] !== "migrate") {
+      expect(
+        cli.commands.map((c) => c.path[0]),
+        "the CLI leaves it to the server",
+      ).not.toContain(command.path[0]);
+    }
   }
   await page.getByRole("link", { name: "ferricheck-server keys", exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/server\/keys$/);
@@ -287,7 +296,7 @@ test("the operator reference lists every command of ferricheck-server, apart fro
 });
 
 test("the API reference lists every published operation with the scope it needs", async ({ page }) => {
-  const doc = (await import("../src/api/openapi.json")).default as unknown as {
+  const doc = openapiDoc as unknown as {
     paths: Record<string, Record<string, { tags?: string[]; summary: string; "x-ferricheck-internal"?: boolean }>>;
   };
   const checks = Object.values(doc.paths)
@@ -307,10 +316,10 @@ test("the API reference lists every published operation with the scope it needs"
 });
 
 test("the MCP reference lists every tool, and ferricheck.toml every key of the file", async ({ page }) => {
-  const tools = (await import("../src/docs/reference/mcp.json")).default as unknown as { name: string }[];
+  const tools = mcpReference as unknown as { name: string }[];
   await open(page, "/docs/mcp");
   for (const tool of tools) await expect(page.locator(`[id="${tool.name}"]`)).toBeVisible();
-  const file = (await import("../src/docs/reference/ferricheck-toml.json")).default as unknown as {
+  const file = ferricheckTomlSchema as unknown as {
     properties: Record<string, unknown>;
   };
   await open(page, "/docs/reference/ferricheck-toml");
@@ -329,15 +338,6 @@ test("search finds commands, operations and tools", async ({ page }) => {
   await expect(search.getByRole("option", { name: /Create a check/ }).first()).toBeVisible();
   await input.fill("acknowledge_incident");
   await expect(search.getByRole("option", { name: /acknowledge_incident/ }).first()).toBeVisible();
-});
-
-test("the account menu opens the documentation", async ({ page }) => {
-  const org = await signUp(page, "Docs menu");
-  await open(page, `/${org}/web`);
-  await page.getByRole("button", { name: /account menu/ }).click();
-  await page.getByRole("menuitem", { name: "Documentation" }).click();
-  await expect(page).toHaveURL(/\/docs$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Docs" })).toBeVisible();
 });
 
 test("the sidebar's foot opens the documentation beside Usage and Settings", async ({ page }) => {

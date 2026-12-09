@@ -147,7 +147,7 @@ function NavEntry({
   const icon = createElement(sectionIcon(entry.key, Boolean(project)));
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton asChild tooltip={label} isActive={active}>
+      <SidebarMenuButton asChild tooltip={label} isActive={active} className="h-[25px] text-[13px]">
         <Link
           to={entryPath(entry, org, project)}
           activeOptions={{ exact: true }}
@@ -193,9 +193,9 @@ function Sections({ org, project }: { org: string; project?: Schemas["Project"] 
   return (
     <>
       {groups.map((group) => (
-        <SidebarGroup key={group.id} className="py-1">
+        <SidebarGroup key={group.id} className="px-2 py-0.5">
           {group.label && (
-            <SidebarGroupLabel className="h-6 text-[11px] uppercase tracking-wider text-faint group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-6">
+            <SidebarGroupLabel className="h-4 text-[10px] uppercase tracking-wider text-faint group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-4">
               {group.label}
             </SidebarGroupLabel>
           )}
@@ -301,7 +301,7 @@ export function AppSidebar({ me, org, project }: { me: Schemas["Me"]; org: strin
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent className="gap-0">
-        <SidebarGroup className="pb-1">
+        <SidebarGroup className="px-2 py-1">
           <SidebarMenu>
             <SidebarMenuItem>
               <FindButton />
@@ -309,7 +309,7 @@ export function AppSidebar({ me, org, project }: { me: Schemas["Me"]; org: strin
           </SidebarMenu>
         </SidebarGroup>
         <Sections org={org} project={project} />
-        <SidebarGroup className="mt-auto py-0.5">
+        <SidebarGroup className="mt-auto px-2 py-0.5">
           <SidebarMenu className="gap-0">
             {FOOT.filter((entry) => allowed(entry.gate, rights)).map((entry) => (
               <NavEntry
@@ -321,7 +321,7 @@ export function AppSidebar({ me, org, project }: { me: Schemas["Me"]; org: strin
               />
             ))}
             <SidebarMenuItem>
-              <SidebarMenuButton asChild tooltip="Docs">
+              <SidebarMenuButton asChild tooltip="Docs" className="h-[25px] text-[13px]">
                 <Link to="/docs">
                   <BookOpen />
                   <span>Docs</span>
@@ -331,7 +331,7 @@ export function AppSidebar({ me, org, project }: { me: Schemas["Me"]; org: strin
           </SidebarMenu>
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFooter className="border-t">
+      <SidebarFooter className="border-t py-1.5">
         <SidebarMenu>
           <SidebarMenuItem>
             <UserMenu me={me} org={org} />

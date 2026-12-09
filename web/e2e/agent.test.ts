@@ -74,7 +74,7 @@ test("a goal the site cannot meet stops at once and says why, and its cost shows
   test.setTimeout(300_000);
   const org = await signUp(page, "Agent impossible");
   await write(page, org, "Pay for the annual plan with a real card");
-  const alert = page.getByRole("status").filter({ hasText: "The goal cannot be checked on this site" });
+  const alert = page.getByRole("alert").filter({ hasText: "The goal cannot be checked on this site" });
   await expect(alert).toBeVisible({ timeout: 120000 });
   await expect(alert).toContainText("The page sells nothing, so there is no payment to check.");
   await expect(page.getByRole("region", { name: "Waiting for you" })).toHaveCount(0);

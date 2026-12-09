@@ -16,7 +16,7 @@ import {
 } from "./support";
 import type { Page } from "@ferridriver/test";
 
-const guide = (page: Page) => page.getByRole("heading", { level: 3, name: "Monitor something" });
+const guide = (page: Page) => page.getByRole("button", { name: "Monitor something" });
 
 /** Opens a CDP session, the kind an agent drives, asking again while the runner's browser slots are taken. */
 async function openAgentSession(page: Page, org: string): Promise<string> {
@@ -85,17 +85,19 @@ test("the first run arrives on the guide over the event stream, and a failure ke
   const org = await signUp(page, "First run");
   await page.getByLabel("Also track its Core Web Vitals every hour").uncheck();
   await page.getByLabel("Address to monitor").fill(`${apiUrl}/healthz`);
-  await page.getByRole("button", { name: "Monitor" }).click();
-  // The guide names the new check while its first run is on its way...
-  const watch = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Watch it run" }) });
-  await expect(watch.getByRole("link", { name: apiHost, exact: true })).toBeVisible();
-  // ...and, with no reload, the run turns the page into the dashboard with the steps left.
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  // With no reload, the first check and its run turn the page into the dashboard with the compact guide below.
+  await expect(page.getByRole("link", { name: apiHost, exact: true }).first()).toBeVisible();
   await expect(page.getByText("All 1 check passing")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole("heading", { level: 2, name: `Set up ${FIRST_PROJECT.name}` })).toBeVisible();
-  await expect(page.getByText("4 steps left")).toBeVisible();
-  await expect(page.getByRole("heading", { level: 3, name: "Watch it run" })).toHaveCount(0);
+  const section = page.getByRole("region", { name: `Set up ${FIRST_PROJECT.name}` });
+  await expect(
+    section.getByRole("heading", { level: 2, name: new RegExp(`Set up ${FIRST_PROJECT.name}`) }),
+  ).toBeVisible();
+  await expect(section.getByText("2 of 6 complete")).toBeVisible();
+  await section.getByRole("button", { name: "Show steps" }).click();
+  await expect(section.getByRole("button", { name: "Watch it run" })).toHaveCount(0);
 
-  // A second project whose first check cannot connect.
+  // A second project whose first check cannot connect keeps "Watch it run" open.
   const created = await page.request.post(`/api/v1/orgs/${org}/projects`, {
     headers: origin(page),
     data: { name: "Broken", slug: "broken" },
@@ -104,8 +106,12 @@ test("the first run arrives on the guide over the event stream, and a failure ke
   await open(page, `/${org}/broken`);
   await page.getByLabel("Also track its Core Web Vitals every hour").uncheck();
   await page.getByLabel("Address to monitor").fill("http://127.0.0.1:9");
-  await page.getByRole("button", { name: "Monitor" }).click();
-  const failed = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Watch it run" }) });
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  const brokenSection = page.getByRole("region", { name: "Set up Broken" });
+  await brokenSection.getByRole("button", { name: "Show steps" }).click();
+  const failed = brokenSection
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: "Watch it run" }) });
   await expect(failed.getByText(/^Failed/)).toBeVisible({ timeout: 60_000 });
   await expect(failed.getByRole("link", { name: "Edit check" })).toBeVisible();
 });
@@ -124,11 +130,13 @@ test("a check made with an API key completes the first step on an open overview"
   });
   expect(check.status()).toBe(201);
   // No reload: the event stream brings the check. Being an API key's work,
-  // it completes the first step and the last, and the second waits on it.
-  await expect(page.getByText("4 steps left")).toBeVisible();
-  await expect(page.getByRole("heading", { level: 3, name: "Monitor something (done)" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 3, name: "Connect CI or an agent (done)" })).toBeVisible();
-  const watch = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Watch it run" }) });
+  // it completes the first step and the CI/agent step, and "Watch it run" waits on it.
+  const section = page.getByRole("region", { name: `Set up ${FIRST_PROJECT.name}` });
+  await expect(section.getByText("2 of 6 complete")).toBeVisible();
+  await section.getByRole("button", { name: "Show steps" }).click();
+  await expect(section.getByRole("button", { name: "Monitor something" })).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Connect CI or an agent" })).toHaveCount(0);
+  const watch = section.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Watch it run" }) });
   await expect(watch.getByRole("link", { name: "Nightly job" })).toBeVisible();
 });
 
@@ -138,6 +146,7 @@ test("inviting from the guide ticks the project, and the invitee joins it withou
   baseURL,
 }) => {
   const org = await signUp(page, "Invite step");
+  await page.getByRole("button", { name: "Invite your team" }).click();
   await page.getByRole("link", { name: "Invite member…" }).click();
   const dialog = page.getByRole("dialog", { name: "Invite a member" });
   await expect(dialog).toBeVisible();
@@ -159,7 +168,7 @@ test("inviting from the guide ticks the project, and the invitee joins it withou
   expect(text).toContain(`as a member, with access to the ${FIRST_PROJECT.name} project.`);
 
   await open(page, `/${org}/${FIRST_PROJECT.slug}`);
-  await expect(page.getByRole("heading", { level: 3, name: "Invite your team" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: "Invite your team (done)" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Invite member…" })).toHaveCount(0);
 
   const token = await invitationLink(page, email);
@@ -167,8 +176,8 @@ test("inviting from the guide ticks the project, and the invitee joins it withou
   await expect(invitee.page.getByLabel("Email")).toHaveCount(0);
   await expect(invitee.page).toHaveURL(new RegExp(`/${org}/${FIRST_PROJECT.slug}$`));
   // A member who manages nobody is offered no invite step.
-  await expect(invitee.page.getByRole("heading", { level: 3, name: "Monitor something" })).toBeVisible();
-  await expect(invitee.page.getByRole("heading", { level: 3, name: "Invite your team" })).toHaveCount(0);
+  await expect(invitee.page.getByRole("button", { name: "Monitor something" })).toBeVisible();
+  await expect(invitee.page.getByRole("button", { name: "Invite your team" })).toHaveCount(0);
   await invitee.context.close();
 });
 
@@ -191,6 +200,7 @@ test("dismissing hides the guide for this person only, and Find brings it back",
   await other.context.close();
 
   await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("combobox").fill("Set up");
   await page.getByRole("option", { name: `Set up ${FIRST_PROJECT.name}` }).click();
   await expect(guide(page)).toBeVisible();
 });
@@ -211,7 +221,7 @@ test("with every step done there is no guide and no Find entry", async ({ page }
   const org = await signUp(page, "All done");
   await page.getByLabel("Also track its Core Web Vitals every hour").uncheck();
   await page.getByLabel("Address to monitor").fill(`${apiUrl}/healthz`);
-  await page.getByRole("button", { name: "Monitor" }).click();
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
   await expect(page.getByText("All 1 check passing")).toBeVisible({ timeout: 60_000 });
   const headers = origin(page);
   await page.request.post(`/api/v1/orgs/${org}/channels`, {
@@ -253,7 +263,7 @@ test("the code and agent ways in carry this install's address, the organization 
   ).toBeVisible();
   await page.getByRole("tab", { name: "With an agent" }).click();
   await expect(
-    page.getByRole("tabpanel").getByText(`claude mcp add --transport http ferricheck ${here}/mcp`),
+    page.getByRole("tabpanel").getByText(`claude mcp add --transport http ferricheck "${here}/mcp"`),
   ).toBeVisible();
   await expect(page.getByText(`to project ${FIRST_PROJECT.slug} in ${org}.`)).toBeVisible();
 
@@ -295,11 +305,13 @@ test("the guide follows the uptime check quick start made first, not its hourly 
 }) => {
   await signUp(page, "Follow first");
   await expect(page.getByLabel("Also track its Core Web Vitals every hour")).toBeChecked();
-  await page.getByLabel("Address to monitor").fill(`${apiUrl}/healthz`);
-  await page.getByRole("button", { name: "Monitor" }).click();
-  const watch = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Watch it run" }) });
-  await expect(watch.getByRole("link", { name: apiHost, exact: true })).toBeVisible();
-  await expect(watch.getByRole("link", { name: `${apiHost} speed` })).toHaveCount(0);
+  await page.getByLabel("Address to monitor").fill("http://127.0.0.1:9");
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
+  const section = page.getByRole("region", { name: `Set up ${FIRST_PROJECT.name}` });
+  await section.getByRole("button", { name: "Show steps" }).click();
+  const watch = section.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Watch it run" }) });
+  await expect(watch.getByRole("link", { name: "127.0.0.1:9", exact: true })).toBeVisible();
+  await expect(watch.getByRole("link", { name: "127.0.0.1:9 speed" })).toHaveCount(0);
 });
 
 test("onboarding offers agents a browser: on the sign-in page and as a step of its own, done once one opens", async ({
@@ -312,14 +324,14 @@ test("onboarding offers agents a browser: on the sign-in page and as a step of i
   const org = await signUp(page, "Agent browser");
   const step = page
     .getByRole("listitem")
-    .filter({ has: page.getByRole("heading", { level: 3, name: "Give an agent a browser" }) });
+    .filter({ has: page.getByRole("button", { name: "Give an agent a browser" }) });
+  await step.getByRole("button", { name: "Give an agent a browser" }).click();
   await expect(step.getByText(/^claude mcp add --transport http ferricheck /)).toBeVisible();
   await expect(
     step.getByText(new RegExp(`open a browser session in project web of ${org} with create_session`)),
   ).toBeVisible();
-  const ci = page
-    .getByRole("listitem")
-    .filter({ has: page.getByRole("heading", { level: 3, name: "Connect CI or an agent" }) });
+  const ci = page.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Connect CI or an agent" }) });
+  await ci.getByRole("button", { name: "Connect CI or an agent" }).click();
   await expect(ci.getByRole("link", { name: "Set up CI" })).toBeVisible();
   await expect(ci.getByText(/create_session/)).toHaveCount(0);
 

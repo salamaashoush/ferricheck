@@ -164,8 +164,7 @@ test("every way into a session opens the dialog on its mode, and a session nobod
     await expect(dialog).toBeHidden();
   }
 
-  await page.getByRole("banner").getByRole("button", { name: "Create" }).click();
-  await page.getByRole("menuitem", { name: "New agent session…" }).click();
+  await page.getByRole("button", { name: /^Agent over MCP/ }).click();
   await expect(modes.getByRole("radio", { name: /^MCP/ })).toBeChecked();
   await expect(dialog.getByLabel("Name")).toHaveAttribute("placeholder", /^MCP session by Salama, /);
   await dialog.getByLabel("Name").fill("Checkout agent");

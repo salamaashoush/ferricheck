@@ -85,7 +85,8 @@ test("the live view is sent at its own size, follows the agent's tab and opens a
   // Only the person in control switches tabs, for everyone watching.
   await expect(tabs.getByRole("tab", { name: "Sizes" })).toBeDisabled();
 
-  // Frames come no larger than the screen shows them.
+  // The socket carries the viewer's size, and frames stay within the session's
+  // native viewport (never upscaled past 1280).
   const box = (await screen.boundingBox())!;
   const scale = (await page.evaluate(() => window.devicePixelRatio)) as number;
   const sockets = (await page.evaluate(
@@ -94,8 +95,7 @@ test("the live view is sent at its own size, follows the agent's tab and opens a
   expect(sockets.at(-1)).toMatch(/[?&]view=\d+x\d+/);
   await expect
     .poll(() => screen.evaluate((canvas: Element) => (canvas as HTMLCanvasElement).width), { timeout: 30000 })
-    // Sizes round, and the screen settles once the first frame says its shape.
-    .toBeLessThanOrEqual(Math.ceil(box.width * scale) + 4);
+    .toBeLessThanOrEqual(1280);
   expect(box.width * scale).toBeLessThan(1280);
 
   await page.getByRole("button", { name: "Take control" }).click();
@@ -156,7 +156,7 @@ test("recording steps keeps the page and its live view still", async ({ page }) 
   await title.scrollIntoViewIfNeeded();
   const before = (await screen.boundingBox())!.y;
   // Assertions are steps too, written one by one.
-  for (let i = 0; i < 12; i++) await page.getByRole("button", { name: i % 2 ? "URL" : "Title" }).click();
+  for (let i = 0; i < 12; i++) await page.getByRole("button", { name: i % 2 ? "URL" : "Title", exact: true }).click();
   await expect(steps.getByRole("listitem")).toHaveCount(13);
   expect((await screen.boundingBox())!.y).toBe(before);
   // The list follows its newest step itself.

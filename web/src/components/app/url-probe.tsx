@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { cn } from "cn";
 import { api, errorMessage, unwrap } from "#/api/client";
 import type { Schemas } from "#/api/client";
-import { keys, projectLocationsQuery, watchedJobQuery } from "#/api/queries";
+import { keys, projectLocationsQuery, projectsQuery, watchedJobQuery } from "#/api/queries";
 import type { Job } from "#/api/queries";
 import { DEFAULT_ACCESSIBILITY_TAGS, stageCheckUrl } from "#/components/app/check-form/values";
 import { Modal } from "#/components/app/dialog";
@@ -20,8 +20,8 @@ import { Input } from "#/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
-import { useRights } from "#/hooks/use-rights";
 import { ms } from "#/lib/format";
+import { findProject } from "#/lib/projects";
 
 export interface OpenUrlProbeOptions {
   url?: string;
@@ -643,9 +643,13 @@ export function UrlProbeDialog({
   const project = initial?.project ?? params.project ?? "";
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const can = useRights(org);
-  const canEdit = Boolean(org && project && can.project(project, "checks.edit"));
-  const canSession = Boolean(org && project && can.project(project, "sessions.run"));
+  const projectsResult = useQuery({
+    ...projectsQuery(org),
+    enabled: open && Boolean(org),
+  });
+  const currentProject = findProject(projectsResult.data ?? [], project);
+  const canEdit = Boolean(org && project && currentProject?.can.includes("checks.edit"));
+  const canSession = Boolean(org && project && currentProject?.can.includes("sessions.run"));
 
   const locationsQuery = useQuery({
     ...projectLocationsQuery(org, project),

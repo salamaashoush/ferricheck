@@ -612,6 +612,7 @@ test("rights: a viewer's Find lists no setting they may not read", async ({ page
   await open(viewer.page, `/${org}`);
   await sidebarOf(viewer.page).getByRole("button", { name: /^Find/ }).click();
   const find = viewer.page.getByRole("dialog");
+  await find.getByPlaceholder(/^Find a check/).fill("Organization settings");
   await expect(find.getByRole("option", { name: "General" })).toBeVisible();
   for (const name of ["Members", "API keys", "Single sign-on"])
     await expect(find.getByRole("option", { name, exact: true })).toHaveCount(0);
@@ -628,7 +629,7 @@ test("Create in a project makes things there: a maintenance window opens the pro
 
   await open(page, `/${org}/web/sessions`);
   await page.getByRole("banner").getByRole("button", { name: "Create" }).click();
-  await page.getByRole("menuitem", { name: "New session…" }).click();
+  await page.getByRole("menuitem", { name: "New browser session" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: "New session" })).toBeVisible();
 });
 
@@ -641,23 +642,22 @@ test("Create at organization level asks which project for what belongs to one, a
 
   await open(page, `/${org}/checks`);
   await create();
-  await page.getByRole("menuitem", { name: "New channel…" }).click();
-  await expect(page).toHaveURL(new RegExp(`/${org}/alerts/channels\\?create=true$`));
-  await expect(page.getByRole("dialog", { name: "Add an alert channel" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(new RegExp(`/${org}/alerts/channels$`));
+  await page.getByRole("menuitem", { name: "New maintenance window" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${org}/maintenance/new$`));
+  await expect(page.getByRole("heading", { level: 1, name: "Schedule a window" })).toBeVisible();
 
+  await open(page, `/${org}/checks`);
   await create();
-  await page.getByRole("menuitem", { name: "New environment…" }).click();
+  await page.getByRole("menuitem", { name: "New browser session" }).click();
   await page.getByRole("menuitem", { name: "Payments" }).click();
-  await expect(page).toHaveURL(new RegExp(`/${org}/${payments.slug}/variables/environments\\?create=true$`));
-  await expect(page.getByRole("dialog", { name: "Add an environment" })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/${org}/${payments.slug}/sessions\\?create=true$`));
+  await expect(page.getByRole("dialog").getByRole("heading", { name: "New session" })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  // Inside a project, a variable is that project's.
+  // Inside a project, a browser session opens directly for that project.
   await open(page, `/${org}/web/checks`);
   await create();
-  await page.getByRole("menuitem", { name: "New variable…" }).click();
-  await expect(page).toHaveURL(new RegExp(`/${org}/web/variables\\?create=true$`));
-  await expect(page.getByRole("dialog", { name: "Add a variable" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "New browser session" }).click();
+  await expect(page).toHaveURL(new RegExp(`/${org}/web/sessions\\?create=true$`));
+  await expect(page.getByRole("dialog").getByRole("heading", { name: "New session" })).toBeVisible();
 });

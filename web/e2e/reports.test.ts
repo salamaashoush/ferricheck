@@ -5,7 +5,7 @@ test("the reports page shows each check's availability and exports it", async ({
   const org = await signUp(page, "Reports");
   await page.getByLabel("Address to monitor").fill(`${apiUrl}/healthz`);
   await page.getByLabel("Also track its Core Web Vitals every hour").uncheck();
-  await page.getByRole("button", { name: "Monitor" }).click();
+  await page.getByRole("button", { name: "Monitor", exact: true }).click();
   // The overview lists the new check in its Checks table. The setup guide
   // names it too, but only until the first run passes, which may already
   // have happened.

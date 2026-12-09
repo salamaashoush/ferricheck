@@ -252,7 +252,7 @@ test("an audit entry opens in full in a sheet that a link can reach", async ({ p
 test("a check's test results open beside the form only once a test runs", async ({ page }) => {
   const org = await signUp(page, "Results");
   await open(page, `/${org}/web/checks/new`);
-  await page.getByRole("link", { name: /^HTTP/ }).click();
+  await page.getByRole("link", { name: /^HTTP/ }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "New check" })).toBeVisible();
   const results = page.getByRole("region", { name: "Test results" });
   await expect(results).toBeHidden();

@@ -116,24 +116,24 @@ test("screenshots are reviewed in the diff viewer and approved into baselines", 
   await open(page, `/${org}/web/suites/${changed.suite}/runs/${changed.id}/visual`);
   await expect(page.getByText("1 screenshot needs review")).toBeVisible();
   await expect(list.getByRole("button", { name: /banner\.png/ })).toContainText("Changed");
-  await expect(page.getByRole("group", { name: /^Baseline\./ })).toBeVisible();
-  await expect(page.getByRole("group", { name: /^Actual\./ })).toBeVisible();
+  await expect(page.getByRole("application", { name: /^Baseline\./ })).toBeVisible();
+  await expect(page.getByRole("application", { name: /^Actual\./ })).toBeVisible();
 
-  // Every view from the keyboard: overlay with its opacity, the slider's
-  // divider, the diff, and zoom shared by all of them.
-  await page.keyboard.press("2");
+  // Every view from the keyboard (`]` cycles side -> overlay -> slider -> diff),
+  // overlay with its opacity, the slider's divider, the diff, and zoom shared by all of them.
+  await page.keyboard.press("]");
   await expect(page.getByRole("slider", { name: "Opacity of the actual screenshot" })).toBeVisible();
   await expect(page).toHaveURL(/mode=overlay/);
-  await page.keyboard.press("3");
+  await page.keyboard.press("]");
   const divider = page.getByRole("slider", { name: "Divider between baseline and actual" });
   await expect(divider).toHaveAttribute("aria-valuenow", "50");
   await divider.focus();
   await page.keyboard.press("Shift+ArrowLeft");
   await expect(divider).toHaveAttribute("aria-valuenow", "40");
   await divider.blur();
-  await page.keyboard.press("4");
+  await page.keyboard.press("]");
   await expect(page.getByRole("img", { name: "Differences in banner.png" })).toBeVisible();
-  const zoom = page.getByRole("button", { name: /^Zoom \d+%, fit to width$/ });
+  const zoom = page.getByRole("button", { name: /^Zoom level \d+%\./ });
   const fitted = await zoom.textContent();
   await page.keyboard.press("+");
   await expect(zoom).not.toHaveText(fitted ?? "");

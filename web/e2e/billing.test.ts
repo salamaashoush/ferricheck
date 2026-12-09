@@ -206,26 +206,22 @@ test("an owner stores the organization's own Anthropic key, and only its last fo
   page,
 }) => {
   const org = await signUp(page, "Billing own key");
-  await open(page, `/${org}/settings/billing`);
-  const card = page.getByRole("form", { name: "Anthropic API key" });
+  await open(page, `/${org}/settings/ai`);
   const key = "sk-ant-api03-e2e-Salama-0000000000000000wxyz";
-  await card.getByLabel("Key").fill(key);
-  await card.getByRole("button", { name: "Save key" }).click();
-  await expect(card.getByText(/A key ending in wxyz has been in use since/)).toBeVisible();
-  await expect(card.getByLabel("Replace the key")).toHaveValue("");
-  const stored = (await (await page.request.get(`/api/v1/orgs/${org}/anthropic-key`)).json()) as Record<
-    string,
-    unknown
-  >;
-  expect(stored.hint).toBe("wxyz");
+  await page.getByLabel("API key").fill(key);
+  await page.getByRole("button", { name: "Save provider" }).click();
+  await expect(page.getByText(/wxyz/).first()).toBeVisible();
+  await expect(page.getByLabel("API key")).toHaveValue("");
+  const stored = (await (await page.request.get(`/api/v1/orgs/${org}/ai-provider`)).json()) as Record<string, unknown>;
+  expect(stored.credentialHint).toBe("wxyz");
   expect(JSON.stringify(stored)).not.toContain("e2e-Salama");
 
-  await card.getByRole("button", { name: "Remove key" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Remove key" }).click();
-  await expect(card.getByText(/A key ending in/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Remove override" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove override" }).click();
+  await expect(page.getByRole("button", { name: "Remove override" })).toHaveCount(0);
   await open(page, `/${org}/settings/audit`);
-  await expect(page.getByText("Stored the Anthropic API key").first()).toBeVisible();
-  await expect(page.getByText("Removed the Anthropic API key").first()).toBeVisible();
+  await expect(page.getByText("Configured AI provider").first()).toBeVisible();
+  await expect(page.getByText("Removed AI provider override").first()).toBeVisible();
 });
 
 test("deleting a subscribed organization says what happens to the subscription, and cancels it", async ({ page }) => {
