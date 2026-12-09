@@ -22,7 +22,7 @@ import { onCreateShortcut } from "#/components/app/shortcuts";
 import { cn } from "cn";
 import type { Schemas } from "#/api/client";
 import { orgQuery, projectsQuery } from "#/api/queries";
-import { useConnectAgent } from "#/components/app/connect-agent";
+import { TopBarAgentButton, useConnectAgent } from "#/components/app/connect-agent";
 import { recentProjects } from "#/components/app/nav";
 import { NewProjectDialog } from "#/components/app/new-project";
 import { useProjectsWhere } from "#/components/app/scope";
@@ -379,6 +379,7 @@ export function TopBar({ org, project, live }: { org: string; project?: Schemas[
             {live ? "Results update as they arrive." : "Waiting for the event stream; data refreshes on navigation."}
           </TooltipContent>
         </Tooltip>
+        <TopBarAgentButton />
         <FindIconButton />
         <CreateMenu org={org} project={project?.slug} />
       </div>

@@ -1,4 +1,5 @@
 import { generated, pages, summaries } from "virtual:docs";
+import { buildAgentSetupMarkdown } from "#/docs/agent-setup";
 import { DEFAULT_VALUES } from "#/docs/values";
 import { fill, markdownPath } from "#/docs/shared";
 
@@ -89,4 +90,12 @@ export async function llmsFull(request: Request): Promise<Response> {
     summaries.map(async (summary) => (await (generated[summary.path] ?? pages[summary.path])!()).default.markdown),
   );
   return markdownResponse(bodies.map((body) => fill(body, values)).join("\n---\n\n"));
+}
+
+/** `/agent-setup/prompt.md`: Markdown setup prompt for coding agents. */
+export function agentSetupPrompt(request: Request): Response {
+  const url = new URL(request.url);
+  const org = url.searchParams.get("org") ?? undefined;
+  const project = url.searchParams.get("project") ?? undefined;
+  return markdownResponse(buildAgentSetupMarkdown(originFor(request), { org, project }));
 }

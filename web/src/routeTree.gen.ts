@@ -31,6 +31,7 @@ import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email
 import { Route as DesignIndexRouteImport } from './routes/[_]design/index'
 import { Route as DesignDefinitionRouteImport } from './routes/[_]design/definition'
 import { Route as DesignLocationsRouteImport } from './routes/[_]design/locations'
+import { Route as AgentSetupPromptDotmdRouteImport } from './routes/agent-setup/prompt[.]md'
 import { Route as DocsIndexRouteImport } from './routes/docs/index'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
 import { Route as DocsLlmsFullDottxtRouteImport } from './routes/docs/llms-full[.]txt'
@@ -390,6 +391,11 @@ const DesignLocationsRoute = DesignLocationsRouteImport.update({
   id: '/locations',
   path: '/locations',
   getParentRoute: () => DesignRoute,
+} as any)
+const AgentSetupPromptDotmdRoute = AgentSetupPromptDotmdRouteImport.update({
+  id: '/agent-setup/prompt.md',
+  path: '/agent-setup/prompt.md',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const DocsIndexRoute = DocsIndexRouteImport.update({
   id: '/',
@@ -1823,6 +1829,7 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
+  '/agent-setup/prompt.md': typeof AgentSetupPromptDotmdRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
@@ -2075,6 +2082,7 @@ export interface FileRoutesByTo {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
+  '/agent-setup/prompt.md': typeof AgentSetupPromptDotmdRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
@@ -2293,6 +2301,7 @@ export interface FileRoutesById {
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
   '/_design/definition': typeof DesignDefinitionRoute
   '/_design/locations': typeof DesignLocationsRoute
+  '/agent-setup/prompt.md': typeof AgentSetupPromptDotmdRoute
   '/docs/$': typeof DocsSplatRoute
   '/docs/llms-full.txt': typeof DocsLlmsFullDottxtRoute
   '/docs/llms.txt': typeof DocsLlmsDottxtRoute
@@ -2568,6 +2577,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/_design/definition'
     | '/_design/locations'
+    | '/agent-setup/prompt.md'
     | '/docs/$'
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
@@ -2820,6 +2830,7 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/_design/definition'
     | '/_design/locations'
+    | '/agent-setup/prompt.md'
     | '/docs/$'
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
@@ -3037,6 +3048,7 @@ export interface FileRouteTypes {
     | '/_auth/verify-email'
     | '/_design/definition'
     | '/_design/locations'
+    | '/agent-setup/prompt.md'
     | '/docs/$'
     | '/docs/llms-full.txt'
     | '/docs/llms.txt'
@@ -3300,6 +3312,7 @@ export interface RootRouteChildren {
   LlmsFullDottxtRoute: typeof LlmsFullDottxtRoute
   LlmsDottxtRoute: typeof LlmsDottxtRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
+  AgentSetupPromptDotmdRoute: typeof AgentSetupPromptDotmdRoute
   SharedTokenRoute: typeof SharedTokenRoute
   StatusSlugHistoryRoute: typeof StatusSlugHistoryRoute
   StatusSlugSubscriptionRoute: typeof StatusSlugSubscriptionRoute
@@ -3462,6 +3475,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/_design/locations'
       preLoaderRoute: typeof DesignLocationsRouteImport
       parentRoute: typeof DesignRoute
+    }
+    '/agent-setup/prompt.md': {
+      id: '/agent-setup/prompt.md'
+      path: '/agent-setup/prompt.md'
+      fullPath: '/agent-setup/prompt.md'
+      preLoaderRoute: typeof AgentSetupPromptDotmdRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/docs/': {
       id: '/docs/'
@@ -6563,6 +6583,7 @@ const rootRouteChildren: RootRouteChildren = {
   LlmsFullDottxtRoute: LlmsFullDottxtRoute,
   LlmsDottxtRoute: LlmsDottxtRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
+  AgentSetupPromptDotmdRoute: AgentSetupPromptDotmdRoute,
   SharedTokenRoute: SharedTokenRoute,
   StatusSlugHistoryRoute: StatusSlugHistoryRoute,
   StatusSlugSubscriptionRoute: StatusSlugSubscriptionRoute,

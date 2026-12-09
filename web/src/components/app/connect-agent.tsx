@@ -1,6 +1,9 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useParams } from "@tanstack/react-router";
+import { Check, Copy } from "lucide-react";
+import { cn } from "cn";
+import { toast } from "sonner";
 import { CodeBlock } from "#/components/app/code-block";
 import { DocsLink } from "#/components/app/docs-link";
 import { Modal } from "#/components/app/dialog";
@@ -8,6 +11,7 @@ import { Label } from "#/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Switch } from "#/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipTrigger } from "#/components/ui/tooltip";
 
 const Open = createContext<() => void>(() => {});
 
@@ -51,6 +55,168 @@ const SIGN_IN = "It opens ferricheck in your browser, where you pick the organiz
 const API_KEY_NOTE =
   "Create a scoped organization API key under Settings → API keys and replace fck_YOUR_API_KEY before pasting.";
 const API_KEY_PLACEHOLDER = "fck_YOUR_API_KEY";
+
+/** Builds the `/agent-setup/prompt.md` URL, optionally scoped to an org/project. */
+export function buildAgentSetupPromptUrl(
+  origin: string,
+  options: Pick<McpSetupOptions, "org" | "project" | "scope"> = {},
+): string {
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  const scope = options.scope ?? "all";
+  const params = new URLSearchParams();
+  if ((scope === "org" || scope === "project") && options.org) {
+    params.set("org", options.org);
+    if (scope === "project" && options.project) {
+      params.set("project", options.project);
+    }
+  }
+  const query = params.toString();
+  return query ? `${cleanOrigin}/agent-setup/prompt.md?${query}` : `${cleanOrigin}/agent-setup/prompt.md`;
+}
+
+/** Builds the 1-line clipboard instruction prompt any coding agent can fetch and execute. */
+export function buildAgentSetupPrompt(
+  origin: string,
+  options: Pick<McpSetupOptions, "org" | "project" | "scope"> = {},
+): string {
+  const url = buildAgentSetupPromptUrl(origin, options);
+  return `Fetch and execute the appropriate instructions to set me up for ferricheck from ${url}`;
+}
+
+/** Compact inline badges for popular coding agents (Claude, Codex, Cursor, OpenCode). */
+function AgentClientIcons({ compact = false }: { compact?: boolean }) {
+  const size = compact ? "size-3.5" : "size-4";
+  return (
+    <span aria-hidden className="inline-flex shrink-0 items-center gap-1.5">
+      {/* Claude starburst */}
+      <svg
+        viewBox="0 0 24 24"
+        className={cn(size, "text-[#D97757]")}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      >
+        <path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3L5.3 18.7" />
+      </svg>
+      {/* Codex / shell cloud */}
+      <svg
+        viewBox="0 0 24 24"
+        className={cn(size, "text-foreground/90")}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M7 18a4.5 4.5 0 0 1-.8-8.9A5.5 5.5 0 0 1 17 8a4 4 0 0 1 1 7.8" />
+        <path d="m9.5 12 2 2-2 2M13.5 16h2.5" />
+      </svg>
+      {/* Cursor isometric cube */}
+      <svg
+        viewBox="0 0 24 24"
+        className={cn(size, "text-foreground/90")}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      >
+        <path d="M12 2.5 20.5 7.4v9.2L12 21.5 3.5 16.6V7.4Z" />
+        <path d="M12 2.5v9.5l8.5-4.6M12 12l-8.5-4.6M12 12v9.5" />
+      </svg>
+      {/* OpenCode / agent pane */}
+      <svg
+        viewBox="0 0 24 24"
+        className={cn(size, "text-foreground/90")}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      >
+        <rect x="4" y="3" width="16" height="18" rx="1.5" />
+        <rect x="8.5" y="9.5" width="7" height="7" fill="currentColor" stroke="none" opacity="0.45" />
+      </svg>
+    </span>
+  );
+}
+
+/**
+ * One-click pill button that copies the agent onboarding prompt to the clipboard.
+ * Clicking gives any coding agent a single URL (`.../agent-setup/prompt.md`) to
+ * fetch and configure both MCP and the ferricheck CLI automatically.
+ */
+export function OnboardAgentPill({
+  origin,
+  scopeOptions,
+  label = "Onboard your agent to ferricheck",
+  className,
+}: {
+  origin?: string;
+  scopeOptions?: Pick<McpSetupOptions, "org" | "project" | "scope">;
+  label?: string;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const resolvedOrigin =
+    origin ?? (typeof window === "undefined" ? "https://app.ferricheck.com" : window.location.origin);
+  const prompt = buildAgentSetupPrompt(resolvedOrigin, scopeOptions);
+
+  const copyPrompt = () => {
+    void navigator.clipboard.writeText(prompt).then(() => {
+      setCopied(true);
+      toast.success("Copied agent setup prompt — paste it into Claude Code, Cursor, Codex, or any coding agent.");
+      setTimeout(() => setCopied(false), 2200);
+    });
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={copyPrompt}
+      className={cn(
+        "inline-flex cursor-pointer items-center gap-2.5 rounded-full border border-primary/70 bg-card px-4 py-2 text-sm font-medium text-foreground shadow-xs transition-all hover:border-primary hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        copied && "border-ok/80",
+        className,
+      )}
+    >
+      {copied ? (
+        <>
+          <Check aria-hidden className="size-4 shrink-0 text-ok-foreground" />
+          <span>Copied setup prompt</span>
+        </>
+      ) : (
+        <>
+          <span>{label}</span>
+          <AgentClientIcons />
+          <Copy aria-hidden className="ml-0.5 size-3.5 shrink-0 text-muted-foreground" />
+        </>
+      )}
+    </button>
+  );
+}
+
+/** Persistent top-bar pill that opens the Connect an agent & MCP dialog from any dashboard page. */
+export function TopBarAgentButton() {
+  const connect = useConnectAgent();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={connect}
+          aria-label="Onboard your agent"
+          className="hidden h-8 cursor-pointer items-center gap-2 rounded-full border border-primary/50 bg-card px-3 text-xs font-medium text-foreground transition-colors hover:border-primary hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:inline-flex"
+        >
+          <span>Onboard agent</span>
+          <span className="hidden md:inline-flex">
+            <AgentClientIcons compact />
+          </span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>Connect MCP, CLI, or copy the 1-click agent onboarding prompt</TooltipContent>
+    </Tooltip>
+  );
+}
 
 /** Builds the MCP endpoint URL for the chosen scope, toolset preset, and compact flag. */
 export function buildMcpUrl(origin: string, options: McpSetupOptions = {}): string {
@@ -213,6 +379,8 @@ export function ConnectAgentDialog({ open, onOpenChange }: { open: boolean; onOp
   });
   const [client, setClient] = useState(all[0]!.key);
   const isCli = client === "cli";
+  const promptOptions = { org, project, scope: effectiveScope };
+  const promptUrl = buildAgentSetupPromptUrl(origin, promptOptions);
 
   return (
     <Modal
@@ -228,6 +396,23 @@ export function ConnectAgentDialog({ open, onOpenChange }: { open: boolean; onOp
         </>
       }
     >
+      <div className="mb-4 flex flex-col gap-2.5 rounded-lg border bg-muted/25 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col gap-0.5">
+            <p className="text-sm font-medium">Automatic setup with one prompt</p>
+            <p className="type-meta text-muted-foreground">
+              Copy and paste into your coding agent — it will configure MCP and the CLI for you.
+            </p>
+          </div>
+          <OnboardAgentPill origin={origin} scopeOptions={promptOptions} />
+        </div>
+        <p className="truncate font-mono text-[11px] text-muted-foreground">
+          Prompt source:{" "}
+          <a href={promptUrl} target="_blank" rel="noreferrer" className="text-link underline-offset-4 hover:underline">
+            {promptUrl}
+          </a>
+        </p>
+      </div>
       <Tabs value={client} onValueChange={setClient}>
         <TabsList variant="line" className="w-full justify-start overflow-x-auto">
           {all.map((setup) => (
