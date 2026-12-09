@@ -30231,7 +30231,7 @@
           "type": "object"
         },
         "TunnelAgent": {
-          "description": "One `ferricheck tunnel` process, from its first socket to its last.",
+          "description": "One `ferricheck-tunnel` process, from its first socket to its last.",
           "properties": {
             "address": {
               "description": "Where it connects from.",

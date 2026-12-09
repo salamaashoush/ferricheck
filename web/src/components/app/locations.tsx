@@ -777,13 +777,13 @@ export function installCommands(target: InstallTarget, options: InstallOptions):
       value.startsWith("$") ? `  -e ${name}="${value}"` : `  -e ${name}=${value}`,
     ),
     ...volumes.map((volume) => `  -v ${volume}`),
-    `  ${target.image} ferricheck runner`,
+    `  ${target.image} run`,
   ].join(" \\\n");
   const compose = [
     "services:",
     "  runner:",
     `    image: ${target.image}`,
-    "    command: ferricheck runner",
+    '    command: ["run"]',
     "    restart: unless-stopped",
     "    environment:",
     ...environment(target, options, target.key ?? "${FERRICHECK_LOCATION_KEY}")
@@ -814,7 +814,7 @@ export function installCommands(target: InstallTarget, options: InstallOptions):
     "      containers:",
     "        - name: runner",
     `          image: ${target.image}`,
-    '          args: ["ferricheck", "runner"]',
+    '          args: ["run"]',
     "          env:",
     ...[...environment(target, options, ""), work].flatMap(([variable, value]) =>
       variable === "FERRICHECK_LOCATION_KEY"
@@ -838,7 +838,7 @@ export function installCommands(target: InstallTarget, options: InstallOptions):
     ...[...environment(target, options, target.key ?? "<location key>"), work].map(
       ([variable, value]) => `Environment=${variable}=${value}`,
     ),
-    "ExecStart=/usr/local/bin/ferricheck runner",
+    "ExecStart=/usr/local/bin/ferricheck-runner run",
     "Restart=always",
     "User=ferricheck",
     "StateDirectory=ferricheck",
@@ -846,7 +846,7 @@ export function installCommands(target: InstallTarget, options: InstallOptions):
     "[Install]",
     "WantedBy=multi-user.target",
   ].join("\n");
-  const binary = [...shell.map(([variable, value]) => `${variable}=${value}`), "ferricheck runner"].join(" \\\n");
+  const binary = [...shell.map(([variable, value]) => `${variable}=${value}`), "ferricheck-runner run"].join(" \\\n");
   return { docker, compose, kubernetes, systemd, binary };
 }
 
@@ -866,7 +866,7 @@ export const RUNNER_NOTES: Record<keyof InstallCommands, string> = {
   kubernetes:
     "kubectl apply -f this file. Each pod joins as a runner of its own, named after the pod; scale replicas freely. The official runner and job images bundle wlandr for native Wayland live browser sessions (wland) with no extra pod privileges.",
   systemd:
-    "Then sudo systemctl enable --now ferricheck-runner. The machine needs ferricheck and ferridriver on its path; add wlandr on Linux for native Wayland live browser sessions (wland).",
+    "Then sudo systemctl enable --now ferricheck-runner. The machine needs ferricheck-runner and ferridriver on its path; add wlandr on Linux for native Wayland live browser sessions (wland).",
   binary:
     "In a shell on the machine. Browser checks need ferridriver and its browsers: ferridriver install --with-deps chromium.",
 };
@@ -938,7 +938,7 @@ export function UpgradeModal({
         </TabsContent>
         <TabsContent value="binary">
           <CodeBlock
-            code={`# install ferricheck ${version} over the old binary, then\nsudo systemctl restart ferricheck-runner`}
+            code={`# install ferricheck-runner ${version} over the old binary, then\nsudo systemctl restart ferricheck-runner`}
           />
         </TabsContent>
       </Tabs>

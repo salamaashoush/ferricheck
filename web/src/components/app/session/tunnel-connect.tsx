@@ -26,7 +26,7 @@ import type { BrowserSession } from "#/lib/browser-sessions";
 import { mintsTunnelKeys } from "#/lib/tunnels";
 
 const NONE = "none";
-const DEFAULT_DOCKER_IMAGE = "ghcr.io/ferricheck/ferricheck:latest";
+const DEFAULT_DOCKER_IMAGE = "ghcr.io/salamaashoush/ferricheck-tunnel:latest";
 const HAS_SCHEME_AUTHORITY = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 const UNSUPPORTED_SCHEME = /^(javascript|data|file|about|mailto|blob|chrome):/i;
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
@@ -207,12 +207,12 @@ export function allowlistCovers(allowlist: readonly string[], entry: string): bo
 /** Builds the copyable 1-line CLI command that starts a local tunnel agent. */
 export function buildTunnelCliCommand(origin: string, token: string): string {
   const cleanOrigin = origin.replace(/\/+$/, "");
-  return `FERRICHECK_URL=${cleanOrigin} FERRICHECK_TUNNEL_KEY=${token} ferricheck tunnel`;
+  return `FERRICHECK_URL=${cleanOrigin} FERRICHECK_TUNNEL_KEY=${token} ferricheck-tunnel`;
 }
 
-function buildTunnelDockerCommand(origin: string, token: string, image?: string | null): string {
+export function buildTunnelDockerCommand(origin: string, token: string, image?: string | null): string {
   const cleanOrigin = origin.replace(/\/+$/, "");
-  return `docker run --rm --network host -e FERRICHECK_URL=${cleanOrigin} -e FERRICHECK_TUNNEL_KEY=${token} ${image || DEFAULT_DOCKER_IMAGE} ferricheck tunnel`;
+  return `docker run --rm --network host -e FERRICHECK_URL=${cleanOrigin} -e FERRICHECK_TUNNEL_KEY=${token} ${image || DEFAULT_DOCKER_IMAGE}`;
 }
 
 function currentOrigin(): string {

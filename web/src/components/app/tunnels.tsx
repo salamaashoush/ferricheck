@@ -465,13 +465,12 @@ export function agentInstallCommands(target: AgentTarget, options: AgentOptions)
     `docker run -d --name ferricheck-tunnel --hostname "$(hostname)" --restart unless-stopped`,
     "  --network host",
     ...shell.map((entry) => `  -e ${assignment(entry)}`),
-    `  ${target.image} ferricheck tunnel`,
+    `  ${target.image}`,
   ].join(" \\\n");
   const compose = [
     "services:",
     "  tunnel:",
     `    image: ${target.image}`,
-    "    command: ferricheck tunnel",
     "    restart: unless-stopped",
     "    network_mode: host",
     "    environment:",
@@ -501,7 +500,6 @@ export function agentInstallCommands(target: AgentTarget, options: AgentOptions)
     "      containers:",
     "        - name: tunnel",
     `          image: ${target.image}`,
-    '          args: ["ferricheck", "tunnel"]',
     "          env:",
     ...agentEnvironment(target, options, "", probe).flatMap(([variable, value]) =>
       variable === "FERRICHECK_TUNNEL_KEY"
@@ -523,14 +521,14 @@ export function agentInstallCommands(target: AgentTarget, options: AgentOptions)
     ...agentEnvironment(target, options, target.key ?? "<tunnel key>", health).map(
       (entry) => `Environment=${assignment(entry)}`,
     ),
-    "ExecStart=/usr/local/bin/ferricheck tunnel",
+    "ExecStart=/usr/local/bin/ferricheck-tunnel",
     "Restart=always",
     "User=ferricheck",
     "",
     "[Install]",
     "WantedBy=multi-user.target",
   ].join("\n");
-  const binary = [...shell.map(assignment), "ferricheck tunnel"].join(" \\\n");
+  const binary = [...shell.map(assignment), "ferricheck-tunnel"].join(" \\\n");
   return { docker, compose, kubernetes, systemd, binary };
 }
 
@@ -540,6 +538,6 @@ export const AGENT_NOTES: Record<keyof InstallCommands, string> = {
   compose: "Add the service to a compose file on a machine inside the network, then docker compose up -d.",
   kubernetes:
     "kubectl apply -f this file. Each pod is an agent of its own and shares the traffic; the readiness probe passes while it holds a socket.",
-  systemd: "Then sudo systemctl enable --now ferricheck-tunnel. The machine needs ferricheck on its path.",
+  systemd: "Then sudo systemctl enable --now ferricheck-tunnel. The machine needs ferricheck-tunnel on its path.",
   binary: "In a shell on the machine. Stopping it with Ctrl-C says goodbye, so the page reads disconnected, not lost.",
 };

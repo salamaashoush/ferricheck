@@ -61,7 +61,7 @@ function AgentsTab() {
   const online = rows.filter((agent) => agent.status === "online").length;
   return (
     <>
-      <PanelToolbar description="Machines running ferricheck tunnel with this tunnel's keys. Each connects out on its own and shares the traffic.">
+      <PanelToolbar description="Machines running ferricheck-tunnel with this tunnel's keys. Each connects out on its own and shares the traffic.">
         <div className="flex items-center gap-2">
           <Checkbox
             id="agents-removed"

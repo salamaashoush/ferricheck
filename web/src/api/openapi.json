@@ -87207,7 +87207,7 @@
             "type": "array",
             "items": {
               "type": "object",
-              "description": "One `ferricheck tunnel` process, from its first socket to its last.",
+              "description": "One `ferricheck-tunnel` process, from its first socket to its last.",
               "required": [
                 "agentId",
                 "status",
@@ -100040,7 +100040,7 @@
       },
       "TunnelAgent": {
         "type": "object",
-        "description": "One `ferricheck tunnel` process, from its first socket to its last.",
+        "description": "One `ferricheck-tunnel` process, from its first socket to its last.",
         "required": [
           "agentId",
           "status",
@@ -100207,7 +100207,7 @@
               "string",
               "null"
             ],
-            "description": "The ferricheck image agents start from (`FERRICHECK_RUNNER_IMAGE` on\nthe control plane); absent when the operator named none."
+            "description": "The ferricheck tunnel image agents start from (`FERRICHECK_TUNNEL_IMAGE`\non the control plane, or derived from `FERRICHECK_RUNNER_IMAGE`); absent\nwhen the operator named neither."
           },
           "version": {
             "type": "string",

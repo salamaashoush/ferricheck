@@ -20957,7 +20957,7 @@ export interface components {
              */
             closedAt?: string | null;
         };
-        /** @description One `ferricheck tunnel` process, from its first socket to its last. */
+        /** @description One `ferricheck-tunnel` process, from its first socket to its last. */
         TunnelAgent: {
             /** Format: uuid */
             agentId: string;
@@ -21024,8 +21024,9 @@ export interface components {
         /** @description What the commands that start an agent need from this server. */
         TunnelInstall: {
             /**
-             * @description The ferricheck image agents start from (`FERRICHECK_RUNNER_IMAGE` on
-             *     the control plane); absent when the operator named none.
+             * @description The ferricheck tunnel image agents start from (`FERRICHECK_TUNNEL_IMAGE`
+             *     on the control plane, or derived from `FERRICHECK_RUNNER_IMAGE`); absent
+             *     when the operator named neither.
              */
             image?: string | null;
             /** @description The control plane's version; agents older than it are outdated. */

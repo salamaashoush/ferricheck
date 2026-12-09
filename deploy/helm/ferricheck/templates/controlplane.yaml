@@ -93,6 +93,7 @@ spec:
             - { name: FERRICHECK_OPERATOR_ORG, value: {{ . | quote }} }
             {{- end }}
             - { name: FERRICHECK_RUNNER_IMAGE, value: {{ include "ferricheck.image" (dict "root" . "image" .Values.runnerImage) | quote }} }
+            - { name: FERRICHECK_TUNNEL_IMAGE, value: {{ include "ferricheck.image" (dict "root" . "image" .Values.tunnelImage) | quote }} }
             - { name: AWS_REGION, value: {{ .Values.storage.region | quote }} }
             {{- with .Values.storage.endpoint }}
             - { name: AWS_ENDPOINT, value: {{ . | quote }} }

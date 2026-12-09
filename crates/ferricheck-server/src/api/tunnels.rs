@@ -975,13 +975,26 @@ async fn close(state: &AppState, access: &ProjectAccess, tunnel: &Tunnel) -> Api
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TunnelInstall {
-  /// The ferricheck image agents start from (`FERRICHECK_RUNNER_IMAGE` on
-  /// the control plane); absent when the operator named none.
+  /// The ferricheck tunnel image agents start from (`FERRICHECK_TUNNEL_IMAGE`
+  /// on the control plane, or derived from `FERRICHECK_RUNNER_IMAGE`); absent
+  /// when the operator named neither.
   pub image: Option<String>,
   /// The control plane's version; agents older than it are outdated.
   pub version: String,
   /// The oldest agent version allowed to connect, when the operator set one.
   pub min_agent_version: Option<String>,
+}
+
+fn resolve_tunnel_image(tunnel_image: Option<&str>, runner_image: Option<&str>) -> Option<String> {
+  if let Some(image) = tunnel_image {
+    return Some(image.to_owned());
+  }
+  let runner = runner_image?;
+  if runner.contains("ferricheck-runner") {
+    Some(runner.replacen("ferricheck-runner", "ferricheck-tunnel", 1))
+  } else {
+    None
+  }
 }
 
 /// Get a tunnel's install commands.
@@ -994,7 +1007,10 @@ async fn install(
 ) -> ApiResult<Json<TunnelInstall>> {
   load(&state, &access, path.2).await?;
   Ok(Json(TunnelInstall {
-    image: state.config.runner_image.clone(),
+    image: resolve_tunnel_image(
+      state.config.tunnel_image.as_deref(),
+      state.config.runner_image.as_deref(),
+    ),
     version: CONTROL_PLANE_VERSION.to_owned(),
     min_agent_version: state.config.min_tunnel_version.clone(),
   }))
@@ -1016,7 +1032,7 @@ pub enum AgentStatus {
   Removed,
 }
 
-/// One `ferricheck tunnel` process, from its first socket to its last.
+/// One `ferricheck-tunnel` process, from its first socket to its last.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TunnelAgent {

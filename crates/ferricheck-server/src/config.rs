@@ -329,11 +329,18 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_ROLE", value_enum, default_value_t = Role::All)]
   pub role: Role,
 
-  /// The ferricheck image runners start from, such as
-  /// `registry.example.com/ferricheck:0.9.0`, filled into the install
+  /// The ferricheck runner image runners start from, such as
+  /// `ghcr.io/salamaashoush/ferricheck-runner:0.1.0`, filled into the install
   /// commands the web app shows when a runner is added.
   #[arg(long, env = "FERRICHECK_RUNNER_IMAGE")]
   pub runner_image: Option<String>,
+
+  /// The ferricheck tunnel image tunnel agents start from, such as
+  /// `ghcr.io/salamaashoush/ferricheck-tunnel:0.1.0`, filled into the install
+  /// commands the web app shows when a tunnel agent is added. When unset,
+  /// derived from `FERRICHECK_RUNNER_IMAGE` if it names `ferricheck-runner`.
+  #[arg(long, env = "FERRICHECK_TUNNEL_IMAGE")]
+  pub tunnel_image: Option<String>,
 
   /// Days a runner that registered with a location key may stay offline
   /// before it is removed. Runners added with their own token are kept.
@@ -347,7 +354,7 @@ pub struct ServerConfig {
   #[arg(long, env = "FERRICHECK_MIN_RUNNER_VERSION", value_parser = runner_version)]
   pub min_runner_version: Option<String>,
 
-  /// The oldest `ferricheck tunnel` version, `major.minor.patch`, whose
+  /// The oldest `ferricheck-tunnel` version, `major.minor.patch`, whose
   /// agents may connect. Older agents are refused with `426` and stop.
   /// Unset, none is refused: agents older than the control plane are only
   /// marked outdated.

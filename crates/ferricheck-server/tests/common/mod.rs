@@ -166,6 +166,7 @@ pub fn config(database_url: String) -> ServerConfig {
     recording_idle_seconds: 300,
     role: Role::All,
     runner_image: None,
+    tunnel_image: None,
     runner_prune_days: 7,
     min_runner_version: None,
     min_tunnel_version: None,

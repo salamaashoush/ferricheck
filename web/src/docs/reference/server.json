@@ -994,7 +994,7 @@
         {
           "default": null,
           "env": "FERRICHECK_RUNNER_IMAGE",
-          "help": "The ferricheck image runners start from, such as `registry.example.com/ferricheck:0.9.0`, filled into the install commands the web app shows when a runner is added.",
+          "help": "The ferricheck runner image runners start from, such as `ghcr.io/salamaashoush/ferricheck-runner:0.1.0`, filled into the install commands the web app shows when a runner is added.",
           "long": "runner-image",
           "name": "--runner-image",
           "positional": false,
@@ -1002,6 +1002,19 @@
           "required": false,
           "short": null,
           "value": "RUNNER_IMAGE",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_TUNNEL_IMAGE",
+          "help": "The ferricheck tunnel image tunnel agents start from, such as `ghcr.io/salamaashoush/ferricheck-tunnel:0.1.0`, filled into the install commands the web app shows when a tunnel agent is added. When unset, derived from `FERRICHECK_RUNNER_IMAGE` if it names `ferricheck-runner`.",
+          "long": "tunnel-image",
+          "name": "--tunnel-image",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "TUNNEL_IMAGE",
           "values": []
         },
         {
@@ -1033,7 +1046,7 @@
         {
           "default": null,
           "env": "FERRICHECK_MIN_TUNNEL_VERSION",
-          "help": "The oldest `ferricheck tunnel` version, `major.minor.patch`, whose agents may connect. Older agents are refused with `426` and stop. Unset, none is refused: agents older than the control plane are only marked outdated.",
+          "help": "The oldest `ferricheck-tunnel` version, `major.minor.patch`, whose agents may connect. Older agents are refused with `426` and stop. Unset, none is refused: agents older than the control plane are only marked outdated.",
           "long": "min-tunnel-version",
           "name": "--min-tunnel-version",
           "positional": false,
@@ -2488,7 +2501,7 @@
         {
           "default": null,
           "env": "FERRICHECK_RUNNER_IMAGE",
-          "help": "The ferricheck image runners start from, such as `registry.example.com/ferricheck:0.9.0`, filled into the install commands the web app shows when a runner is added.",
+          "help": "The ferricheck runner image runners start from, such as `ghcr.io/salamaashoush/ferricheck-runner:0.1.0`, filled into the install commands the web app shows when a runner is added.",
           "long": "runner-image",
           "name": "--runner-image",
           "positional": false,
@@ -2496,6 +2509,19 @@
           "required": false,
           "short": null,
           "value": "RUNNER_IMAGE",
+          "values": []
+        },
+        {
+          "default": null,
+          "env": "FERRICHECK_TUNNEL_IMAGE",
+          "help": "The ferricheck tunnel image tunnel agents start from, such as `ghcr.io/salamaashoush/ferricheck-tunnel:0.1.0`, filled into the install commands the web app shows when a tunnel agent is added. When unset, derived from `FERRICHECK_RUNNER_IMAGE` if it names `ferricheck-runner`.",
+          "long": "tunnel-image",
+          "name": "--tunnel-image",
+          "positional": false,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "TUNNEL_IMAGE",
           "values": []
         },
         {
@@ -2527,7 +2553,7 @@
         {
           "default": null,
           "env": "FERRICHECK_MIN_TUNNEL_VERSION",
-          "help": "The oldest `ferricheck tunnel` version, `major.minor.patch`, whose agents may connect. Older agents are refused with `426` and stop. Unset, none is refused: agents older than the control plane are only marked outdated.",
+          "help": "The oldest `ferricheck-tunnel` version, `major.minor.patch`, whose agents may connect. Older agents are refused with `426` and stop. Unset, none is refused: agents older than the control plane are only marked outdated.",
           "long": "min-tunnel-version",
           "name": "--min-tunnel-version",
           "positional": false,

@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 // `tunnel-connect.tsx` imports the isomorphic API client, which reads FERRICHECK_API_URL on server/test import.
 process.env.FERRICHECK_API_URL ??= "http://127.0.0.1:4000";
 
-const { allowlistCovers, buildTunnelCliCommand, extractAllowlistEntry, isLocalTargetUrl } =
+const { allowlistCovers, buildTunnelCliCommand, buildTunnelDockerCommand, extractAllowlistEntry, isLocalTargetUrl } =
   await import("#/components/app/session/tunnel-connect");
 
 describe("isLocalTargetUrl", () => {
@@ -105,10 +105,27 @@ describe("allowlistCovers", () => {
 describe("buildTunnelCliCommand", () => {
   test("builds the clean 1-line CLI command and trims trailing slash on origin", () => {
     expect(buildTunnelCliCommand("https://app.ferricheck.com", "fct_abc123")).toBe(
-      "FERRICHECK_URL=https://app.ferricheck.com FERRICHECK_TUNNEL_KEY=fct_abc123 ferricheck tunnel",
+      "FERRICHECK_URL=https://app.ferricheck.com FERRICHECK_TUNNEL_KEY=fct_abc123 ferricheck-tunnel",
     );
     expect(buildTunnelCliCommand("https://app.ferricheck.com/", "fct_abc123")).toBe(
-      "FERRICHECK_URL=https://app.ferricheck.com FERRICHECK_TUNNEL_KEY=fct_abc123 ferricheck tunnel",
+      "FERRICHECK_URL=https://app.ferricheck.com FERRICHECK_TUNNEL_KEY=fct_abc123 ferricheck-tunnel",
+    );
+  });
+});
+
+describe("buildTunnelDockerCommand", () => {
+  test("uses the dedicated ferricheck-tunnel image without extra CLI subcommand args", () => {
+    expect(
+      buildTunnelDockerCommand(
+        "https://app.ferricheck.com/",
+        "fct_abc123",
+        "ghcr.io/salamaashoush/ferricheck-tunnel:0.1.0",
+      ),
+    ).toBe(
+      "docker run --rm --network host -e FERRICHECK_URL=https://app.ferricheck.com -e FERRICHECK_TUNNEL_KEY=fct_abc123 ghcr.io/salamaashoush/ferricheck-tunnel:0.1.0",
+    );
+    expect(buildTunnelDockerCommand("https://app.ferricheck.com", "fct_abc123")).toBe(
+      "docker run --rm --network host -e FERRICHECK_URL=https://app.ferricheck.com -e FERRICHECK_TUNNEL_KEY=fct_abc123 ghcr.io/salamaashoush/ferricheck-tunnel:latest",
     );
   });
 });

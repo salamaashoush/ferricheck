@@ -280,7 +280,7 @@ function AddRunner() {
       origin,
       key: mode === "create" ? created?.token : undefined,
       slug: location.slug,
-      image: install.image ?? `registry.example.com/ferricheck:${install.version}`,
+      image: install.image ?? `ghcr.io/salamaashoush/ferricheck-runner:${install.version}`,
       sandboxed: location.isolation === "sandbox",
     },
     options,

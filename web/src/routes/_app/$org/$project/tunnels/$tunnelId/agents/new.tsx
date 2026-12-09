@@ -213,7 +213,7 @@ function AddAgent() {
       origin,
       key: mode === "create" ? created?.token : undefined,
       name: tunnel.name,
-      image: install.image ?? `registry.example.com/ferricheck:${install.version}`,
+      image: install.image ?? `ghcr.io/salamaashoush/ferricheck-tunnel:${install.version}`,
     },
     options,
   );
