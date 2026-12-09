@@ -2434,17 +2434,25 @@ struct Viewer {
 }
 
 /// A JPEG's width and height, from its start-of-frame segment.
-fn jpeg_size(jpeg: &[u8]) -> Option<(u32, u32)> {
+fn frame_size(bytes: &[u8]) -> Option<(u32, u32)> {
+  if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() >= 24 {
+    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    return Some((width, height));
+  }
+  if !bytes.starts_with(b"\xff\xd8") {
+    return None;
+  }
   let mut at = 2;
-  while at + 9 < jpeg.len() {
-    if jpeg[at] != 0xff {
+  while at + 9 < bytes.len() {
+    if bytes[at] != 0xff {
       return None;
     }
-    let marker = jpeg[at + 1];
-    let length = usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+    let marker = bytes[at + 1];
+    let length = usize::from(u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]));
     if matches!(marker, 0xc0..=0xc3) {
-      let height = u16::from_be_bytes([jpeg[at + 5], jpeg[at + 6]]);
-      let width = u16::from_be_bytes([jpeg[at + 7], jpeg[at + 8]]);
+      let height = u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]);
+      let width = u16::from_be_bytes([bytes[at + 7], bytes[at + 8]]);
       return Some((u32::from(width), u32::from(height)));
     }
     at += 2 + length;
@@ -2506,8 +2514,8 @@ impl Viewer {
     let deadline = tokio::time::Instant::now() + window;
     while let Ok(Some(Ok(message))) = tokio::time::timeout_at(deadline, self.socket.next()).await {
       if let tokio_tungstenite::tungstenite::Message::Binary(frame) = message {
-        let (_, jpeg) = ferricheck_core::recording::decode_frame(&frame).unwrap();
-        self.jpeg = jpeg_size(jpeg);
+        let (_, image) = ferricheck_core::recording::decode_frame(&frame).unwrap();
+        self.jpeg = frame_size(image);
         self.frames += 1;
       }
     }
@@ -2559,11 +2567,15 @@ impl Viewer {
         });
       match message {
         Some(Ok(Message::Binary(frame))) => {
-          let (viewport, jpeg) = ferricheck_core::recording::decode_frame(&frame).unwrap();
-          assert_eq!(&jpeg[..2], b"\xff\xd8", "a frame is a JPEG");
+          let (viewport, image) = ferricheck_core::recording::decode_frame(&frame).unwrap();
+          assert!(
+            image.starts_with(b"\xff\xd8") || image.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "a frame is a JPEG or PNG, got {:?}",
+            &image[..image.len().min(8)]
+          );
           self.frames += 1;
           self.viewport = Some((viewport.width, viewport.height));
-          self.jpeg = jpeg_size(jpeg);
+          self.jpeg = frame_size(image);
         },
         Some(Ok(Message::Text(text))) => {
           let update: Value = serde_json::from_str(&text).unwrap();
@@ -2591,7 +2603,7 @@ impl Viewer {
             "pages" => self.pages = update,
             "picker" => self.picker = update,
             "notice" => self.notices.push(update["message"].as_str().unwrap().to_owned()),
-            "devtools" | "display" => {},
+            "devtools" | "console" | "network" | "emulation" | "pong" | "display" => {},
             other => panic!("unexpected update {other}: {update}"),
           }
         },
@@ -5948,7 +5960,7 @@ test('leaves only through its proxy', async ({{ page }}) => {{
     let reached = '';
     try {{
       const resp = await raw.goto(target, {{ timeout: 5000 }});
-      if (!resp || resp.status() === 0) throw new Error('no response');
+      if (!resp || !resp.ok() || raw.url().startsWith('chrome-error://')) throw new Error('not reached');
       reached = (await raw.textContent('body')) ?? '';
     }} catch (error) {{
       console.log('not reached: ' + target);
