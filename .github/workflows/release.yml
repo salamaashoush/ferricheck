@@ -24,18 +24,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { binary: ferricheck, target: aarch64-apple-darwin, os: macos-14 }
+          - { binary: ferricheck, target: aarch64-apple-darwin, os: macos-15 }
           - { binary: ferricheck, target: x86_64-apple-darwin, os: macos-15-intel }
           - { binary: ferricheck, target: aarch64-unknown-linux-musl, os: ubuntu-latest }
           - { binary: ferricheck, target: x86_64-unknown-linux-musl, os: ubuntu-latest }
           - { binary: ferricheck, target: x86_64-pc-windows-msvc, os: windows-latest }
           - { binary: ferricheck-runner, target: aarch64-unknown-linux-musl, os: ubuntu-latest }
           - { binary: ferricheck-runner, target: x86_64-unknown-linux-musl, os: ubuntu-latest }
-          - { binary: ferricheck-runner, target: aarch64-apple-darwin, os: macos-14 }
+          - { binary: ferricheck-runner, target: aarch64-apple-darwin, os: macos-15 }
           - { binary: ferricheck-runner, target: x86_64-apple-darwin, os: macos-15-intel }
           - { binary: ferricheck-tunnel, target: aarch64-unknown-linux-musl, os: ubuntu-latest }
           - { binary: ferricheck-tunnel, target: x86_64-unknown-linux-musl, os: ubuntu-latest }
-          - { binary: ferricheck-tunnel, target: aarch64-apple-darwin, os: macos-14 }
+          - { binary: ferricheck-tunnel, target: aarch64-apple-darwin, os: macos-15 }
           - { binary: ferricheck-tunnel, target: x86_64-apple-darwin, os: macos-15-intel }
           - { binary: ferricheck-server, target: aarch64-unknown-linux-musl, os: ubuntu-latest }
           - { binary: ferricheck-server, target: x86_64-unknown-linux-musl, os: ubuntu-latest }
