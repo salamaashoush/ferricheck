@@ -870,15 +870,16 @@ async fn a_slower_cpu_slows_the_page(_: PgPoolOptions, connect: PgConnectOptions
       r"import {{ test }} from '@ferridriver/test';
 test('times a loop', async ({{ page }}) => {{
   await page.goto('http://{site}/');
-  const ms = await page.evaluate(() => {{
-    let best = Infinity;
-    for (let round = 0; round < 3; round++) {{
-      const start = performance.now();
-      let x = 0;
-      for (let i = 0; i < 20000000; i++) x += i % 7;
-      best = Math.min(best, performance.now() - start + (x < 0 ? 1 : 0));
+  const ms = await page.evaluate(async () => {{
+    // Yield between chunks so Chromium's CPU throttler can account and pause
+    // between tasks even on a heavily loaded CI runner.
+    const start = performance.now();
+    let x = 0;
+    for (let chunk = 0; chunk < 10; chunk++) {{
+      for (let i = 0; i < 3000000; i++) x += i % 7;
+      await new Promise((resolve) => setTimeout(resolve, 0));
     }}
-    return best;
+    return performance.now() - start + (x < 0 ? 1 : 0);
   }});
   console.log('SEEN ' + ms);
 }});
