@@ -789,6 +789,10 @@ struct Tabs {
   /// a page saw before then is older than the choice: reported late, as a
   /// busy browser does, it must not take the view back to that page.
   chosen_at: f64,
+  /// Attached out-of-process iframe (`OOPIF`) CDP sessions mapped to
+  /// `(parent_session_id, frame_id)` so cross-origin `<select>` pickers work
+  /// under Chromium site isolation (`--site-per-process`).
+  iframes: FxHashMap<String, (String, String)>,
 }
 
 impl Tabs {
@@ -832,6 +836,41 @@ impl Tabs {
       .iter()
       .find(|tab| tab.session.as_deref() == Some(session))
       .map(|tab| tab.target.as_str())
+  }
+
+  fn add_iframe(&mut self, child_session: String, parent_session: String, frame_id: String) {
+    self.iframes.insert(child_session, (parent_session, frame_id));
+  }
+
+  fn remove_iframe(&mut self, session: &str) {
+    self.iframes.remove(session);
+    self.iframes.retain(|_, (parent, _)| parent != session);
+  }
+
+  /// Resolves an OOPIF child session (recursively for nested iframes) to its
+  /// owning page session, or returns `session` itself for top-level pages.
+  fn root_session<'a>(&'a self, mut session: &'a str) -> &'a str {
+    for _ in 0..16 {
+      let Some((parent, _)) = self.iframes.get(session) else {
+        break;
+      };
+      session = parent.as_str();
+    }
+    session
+  }
+
+  /// Returns every OOPIF hop `(parent_session, frame_id)` from `session` up to
+  /// its owning page session (empty for a top-level page session).
+  fn iframe_chain<'a>(&'a self, mut session: &'a str) -> Vec<(String, String)> {
+    let mut chain = Vec::new();
+    for _ in 0..16 {
+      let Some((parent, frame)) = self.iframes.get(session) else {
+        break;
+      };
+      chain.push((parent.clone(), frame.clone()));
+      session = parent.as_str();
+    }
+    chain
   }
 
   /// `target` is in use now; whether it is a tab at all.
@@ -918,7 +957,20 @@ async fn attach(cdp: &Cdp, target: &str, own: bool, context: Option<&str>) -> Op
         json!({ "source": ACTIVITY_SCRIPT, "worldName": ACTIVITY_WORLD, "runImmediately": true }),
         Some(&session),
       )
-      .await
+      .await?;
+    let _ = cdp
+      .call(
+        "Target.setAutoAttach",
+        json!({
+          "autoAttach": true,
+          "waitForDebuggerOnStart": false,
+          "flatten": true,
+          "filter": [{ "type": "iframe" }]
+        }),
+        Some(&session),
+      )
+      .await;
+    Ok::<_, anyhow::Error>(())
   };
   if let Err(error) = listened.await {
     tracing::debug!(error = %format!("{error:#}"), "could not listen for input on a page");
@@ -1759,6 +1811,41 @@ async fn choose(cdp: &Cdp, picking: &Picking, index: u32) {
   }
 }
 
+/// Returns the content-box top-left offset of `child_frame`'s `<iframe>`
+/// element inside `parent_session`.
+async fn frame_owner_offset(cdp: &Cdp, parent_session: &str, child_frame: &str) -> Option<(f64, f64)> {
+  let owner = cdp
+    .call(
+      "DOM.getFrameOwner",
+      json!({ "frameId": child_frame }),
+      Some(parent_session),
+    )
+    .await
+    .ok()?;
+  let backend_node_id = owner["backendNodeId"].as_i64()?;
+  let resolved = cdp
+    .call(
+      "DOM.resolveNode",
+      json!({ "backendNodeId": backend_node_id }),
+      Some(parent_session),
+    )
+    .await
+    .ok()?;
+  let object_id = resolved["object"]["objectId"].as_str()?;
+  let offset = cdp
+    .call(
+      "Runtime.callFunctionOn",
+      json!({ "objectId": object_id, "functionDeclaration": FRAME_OFFSET_FN, "returnByValue": true }),
+      Some(parent_session),
+    )
+    .await
+    .ok()?;
+  Some((
+    offset["result"]["value"]["x"].as_f64().unwrap_or(0.0),
+    offset["result"]["value"]["y"].as_f64().unwrap_or(0.0),
+  ))
+}
+
 /// Computes the cumulative viewport offset of a frame within `session` when a
 /// `<select>` was clicked inside a cross-origin iframe. Only runs on that rare
 /// `<select>` click, never on regular clicks.
@@ -1773,39 +1860,11 @@ async fn iframe_offset(cdp: &Cdp, session: &str, frame_id: &str) -> (f64, f64) {
   let (mut ox, mut oy) = (0.0, 0.0);
   // Skip root frame (`chain[0]`); sum each nested iframe owner's content offset.
   for child_frame in chain.into_iter().skip(1) {
-    let Ok(owner) = cdp
-      .call("DOM.getFrameOwner", json!({ "frameId": child_frame }), Some(session))
-      .await
-    else {
+    let Some((dx, dy)) = frame_owner_offset(cdp, session, &child_frame).await else {
       break;
     };
-    let Some(backend_node_id) = owner["backendNodeId"].as_i64() else {
-      break;
-    };
-    let Ok(resolved) = cdp
-      .call(
-        "DOM.resolveNode",
-        json!({ "backendNodeId": backend_node_id }),
-        Some(session),
-      )
-      .await
-    else {
-      break;
-    };
-    let Some(object_id) = resolved["object"]["objectId"].as_str() else {
-      break;
-    };
-    if let Ok(offset) = cdp
-      .call(
-        "Runtime.callFunctionOn",
-        json!({ "objectId": object_id, "functionDeclaration": FRAME_OFFSET_FN, "returnByValue": true }),
-        Some(session),
-      )
-      .await
-    {
-      ox += offset["result"]["value"]["x"].as_f64().unwrap_or(0.0);
-      oy += offset["result"]["value"]["y"].as_f64().unwrap_or(0.0);
-    }
+    ox += dx;
+    oy += dy;
   }
   (ox, oy)
 }
@@ -2629,19 +2688,22 @@ async fn on_binding_called(
   let Some(session) = event["sessionId"].as_str() else {
     return;
   };
-  let Some(target) = tabs.by_session(session).map(str::to_owned) else {
+  let root_session = tabs.root_session(session).to_owned();
+  let Some(target) = tabs.by_session(&root_session).map(str::to_owned) else {
     return;
   };
   let payload = params["payload"].as_str().unwrap_or_default();
   if let Some(title) = payload.strip_prefix("title:") {
-    if let Some(tab) = tabs.get_mut(&target) {
+    if session == root_session
+      && let Some(tab) = tabs.get_mut(&target)
+    {
       tab.title = title.chars().take(MAX_TITLE).collect();
     }
   } else if let Some(raw_picker) = payload.strip_prefix("picker:") {
     if hooks.asserting.load(Ordering::Relaxed) || hooks.wland_active.load(Ordering::Relaxed) {
       return;
     }
-    if watched.lock().session.as_deref() != Some(session) {
+    if watched.lock().session.as_deref() != Some(root_session.as_str()) {
       return;
     }
     let (Ok(mut parsed), Some(context_id)) = (
@@ -2650,12 +2712,22 @@ async fn on_binding_called(
     ) else {
       return;
     };
-    if parsed.cross_origin_frame
-      && let Some(frame_id) = contexts.get(&(session.to_owned(), context_id)).cloned()
-    {
-      let (ox, oy) = iframe_offset(cdp, session, &frame_id).await;
-      parsed.x += ox;
-      parsed.y += oy;
+    let oopif_chain = tabs.iframe_chain(session);
+    if parsed.cross_origin_frame || !oopif_chain.is_empty() {
+      if let Some(frame_id) = contexts.get(&(session.to_owned(), context_id)).cloned() {
+        let (ox, oy) = iframe_offset(cdp, session, &frame_id).await;
+        parsed.x += ox;
+        parsed.y += oy;
+      }
+      for (parent_session, child_frame) in &oopif_chain {
+        if let Some((ox, oy)) = frame_owner_offset(cdp, parent_session, child_frame).await {
+          parsed.x += ox;
+          parsed.y += oy;
+        }
+        let (ox, oy) = iframe_offset(cdp, parent_session, child_frame).await;
+        parsed.x += ox;
+        parsed.y += oy;
+      }
     }
     *picking = Some(Picking {
       session: session.to_owned(),
@@ -2688,6 +2760,7 @@ async fn on_target_detached(
   session: &str,
 ) {
   contexts.retain(|(s, _), _| s != session);
+  tabs.remove_iframe(session);
   if picking.as_ref().is_some_and(|p| p.session == session) {
     *picking = None;
   }
@@ -2702,6 +2775,53 @@ async fn on_target_detached(
     if let Some(latest) = tabs.latest() {
       follow(cdp, watched, touching, tabs, &latest).await;
     }
+  }
+}
+
+async fn on_iframe_attached(cdp: &Cdp, tabs: &mut Tabs, event: &Value) {
+  let params = &event["params"];
+  let info = &params["targetInfo"];
+  let (Some(parent_session), Some(child_session), Some(frame_id)) = (
+    event["sessionId"].as_str(),
+    params["sessionId"].as_str(),
+    info["targetId"].as_str(),
+  ) else {
+    return;
+  };
+  tabs.add_iframe(child_session.to_owned(), parent_session.to_owned(), frame_id.to_owned());
+  let installed = async {
+    cdp.call("Runtime.enable", json!({}), Some(child_session)).await?;
+    cdp.call("Page.enable", json!({}), Some(child_session)).await?;
+    cdp
+      .call(
+        "Runtime.addBinding",
+        json!({ "name": ACTIVITY_BINDING, "executionContextName": ACTIVITY_WORLD }),
+        Some(child_session),
+      )
+      .await?;
+    cdp
+      .call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        json!({ "source": ACTIVITY_SCRIPT, "worldName": ACTIVITY_WORLD, "runImmediately": true }),
+        Some(child_session),
+      )
+      .await?;
+    let _ = cdp
+      .call(
+        "Target.setAutoAttach",
+        json!({
+          "autoAttach": true,
+          "waitForDebuggerOnStart": false,
+          "flatten": true,
+          "filter": [{ "type": "iframe" }]
+        }),
+        Some(child_session),
+      )
+      .await;
+    Ok::<_, anyhow::Error>(())
+  };
+  if let Err(error) = installed.await {
+    tracing::debug!(error = %format!("{error:#}"), "could not attach picker listener to iframe target");
   }
 }
 
@@ -2767,6 +2887,7 @@ async fn on_event(
         listen_again(cdp, session, frame, hooks.wland_active.load(Ordering::Relaxed)).await;
       }
     },
+    Some("Target.attachedToTarget") if info["type"] == "iframe" => on_iframe_attached(cdp, tabs, event).await,
     Some("Target.targetCreated") if info["type"] == "page" => {
       // Discovery announces the pages there already were, which are known.
       let Some(target) = info["targetId"].as_str() else {

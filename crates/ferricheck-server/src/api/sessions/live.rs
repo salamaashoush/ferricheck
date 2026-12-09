@@ -1075,23 +1075,26 @@ async fn checked(
   command: RecorderCommand,
   rights: Rights,
   driver: &watch::Receiver<Option<Uuid>>,
-  last_recheck: &mut Option<tokio::time::Instant>,
+  last_recheck: &mut Option<(tokio::time::Instant, Option<Uuid>)>,
 ) -> Result<RecorderCommand, String> {
   let cached = current(driver);
   match check_command(&command, rights, cached) {
     Ok(()) => Ok(command),
-    Err(err) if rights.drive && !rights.relayed && cached != rights.viewer && command.validate().is_ok() => {
+    Err(_) if rights.drive && !rights.relayed && cached != rights.viewer && command.validate().is_ok() => {
       let now = tokio::time::Instant::now();
-      if last_recheck.is_some_and(|at| now.duration_since(at) < DRIVER_RECHECK_COOLDOWN) {
-        return Err(err);
-      }
-      *last_recheck = Some(now);
-      let fresh = sqlx::query_scalar!("SELECT driver_id FROM browser_sessions WHERE id = $1", id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten()
-        .flatten();
+      let fresh = match *last_recheck {
+        Some((at, found)) if now.duration_since(at) < DRIVER_RECHECK_COOLDOWN => found,
+        _ => {
+          let found = sqlx::query_scalar!("SELECT driver_id FROM browser_sessions WHERE id = $1", id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+          *last_recheck = Some((now, found));
+          found
+        },
+      };
       check_command(&command, rights, fresh).map(|()| command)
     },
     Err(err) => Err(err),
@@ -1219,7 +1222,7 @@ async fn serve_viewer(
   let (notices, mut refused) = tokio::sync::mpsc::channel::<String>(NOTICE_QUEUE);
   let (pong_tx, mut pongs) = tokio::sync::mpsc::channel::<u64>(PONG_QUEUE);
   let read = async {
-    let mut last_recheck: Option<tokio::time::Instant> = None;
+    let mut last_recheck: Option<(tokio::time::Instant, Option<Uuid>)> = None;
     loop {
       match stream.next().await {
         Some(Ok(Message::Text(text))) => match parse_viewer_message(&text) {
@@ -1553,7 +1556,7 @@ async fn proxy(
   let (text_tx, mut text_rx) = tokio::sync::mpsc::channel::<String>(PROXY_TEXT_QUEUE);
   let pump_down = pump_proxy_down(down, frame_tx, text_tx);
   let read = async {
-    let mut last_recheck: Option<tokio::time::Instant> = None;
+    let mut last_recheck: Option<(tokio::time::Instant, Option<Uuid>)> = None;
     loop {
       match stream.next().await {
         Some(Ok(Message::Text(text))) => match parse_viewer_message(&text) {

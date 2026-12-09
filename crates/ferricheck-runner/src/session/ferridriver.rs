@@ -266,6 +266,8 @@ impl Session {
     let mut connection = self.connect().await?;
     connection.send("screencast", json!({ "quality": 70 })).await?;
     let (ended_tx, ended) = oneshot::channel();
+    let last_frame: Arc<parking_lot::Mutex<Option<Bytes>>> = Arc::new(parking_lot::Mutex::new(None));
+    let cached_frame = Arc::clone(&last_frame);
     let task = tokio::spawn(async move {
       let mut reason = Ok(());
       loop {
@@ -279,9 +281,6 @@ impl Session {
               },
           })) => {
             let is_watched = watched.load(Ordering::Relaxed);
-            if !is_watched && tap.is_none() {
-              continue;
-            }
             let viewport = Viewport {
               width: viewport_width,
               height: viewport_height,
@@ -298,6 +297,7 @@ impl Session {
             {
               buf.truncate(header_len + written);
               let tagged = buf.freeze();
+              *cached_frame.lock() = Some(tagged.clone());
               if let Some(tap) = &tap {
                 tap(viewport, tagged.slice(header_len..));
               }
@@ -348,6 +348,7 @@ impl Session {
     Ok(Screencast {
       task: task.abort_handle(),
       ended: Some(ended),
+      last_frame,
     })
   }
 
@@ -452,12 +453,20 @@ enum ServerFrame {
 pub(crate) struct Screencast {
   task: tokio::task::AbortHandle,
   ended: Option<oneshot::Receiver<anyhow::Result<()>>>,
+  last_frame: Arc<parking_lot::Mutex<Option<Bytes>>>,
 }
 
 impl Screencast {
   /// Resolves when the screencast stream exits (browser closed or failed).
   pub(crate) fn take_ended(&mut self) -> Option<oneshot::Receiver<anyhow::Result<()>>> {
     self.ended.take()
+  }
+
+  /// Most recent frame decoded from the screencast, even if it arrived while
+  /// no viewer was watching (e.g. a static `WebKit` page that finished painting
+  /// before a viewer opened its socket).
+  pub(crate) fn last_frame(&self) -> Option<Bytes> {
+    self.last_frame.lock().clone()
   }
 }
 

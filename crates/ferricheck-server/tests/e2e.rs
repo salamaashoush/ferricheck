@@ -3037,11 +3037,13 @@ async fn live_view_frames_fit_the_largest_viewer(_: PgPoolOptions, connect: PgCo
     let id = created.body["id"].as_str().unwrap().to_owned();
     let socket = |view: &str| format!("/api/v1/orgs/{org}/projects/web/sessions/{id}/socket?view={view}");
 
-    // Through the replica that does not hold the session.
+    // Through the replica that does not hold the session: frames never
+    // downscale below the page's native CSS viewport (800x600) so text stays
+    // crisp even in smaller viewer panes.
     let mut small = Viewer::open(second, &socket("400x300"), &cookie, common::ORIGIN).await;
     small
-      .until("a frame no larger than the viewer shows", |viewer| {
-        viewer.jpeg.is_some_and(|(width, height)| width <= 400 && height <= 300)
+      .until("a native-viewport frame for the viewer", |viewer| {
+        viewer.jpeg == Some((800, 600))
       })
       .await;
     assert_eq!(small.viewport, Some((800, 600)), "input stays in the page's pixels");
@@ -3049,10 +3051,8 @@ async fn live_view_frames_fit_the_largest_viewer(_: PgPoolOptions, connect: PgCo
 
     small.send(json!({ "type": "view", "width": 640, "height": 480 })).await;
     small
-      .until("frames at the viewer's new size", |viewer| {
-        viewer
-          .jpeg
-          .is_some_and(|(width, height)| width > 400 && width <= 640 && height <= 480)
+      .until("frames stay at native viewport after viewer resize", |viewer| {
+        viewer.jpeg == Some((800, 600))
       })
       .await;
 

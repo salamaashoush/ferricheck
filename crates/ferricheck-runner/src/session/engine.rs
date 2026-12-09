@@ -813,6 +813,27 @@ impl View {
     self.watched.unwrap_or(self.active)
   }
 
+  async fn set_view(&mut self, width: u32, height: u32) {
+    let was_viewing = self.viewers;
+    self.viewers = width > 0 && height > 0;
+    let mut need_capture = false;
+    if let Some((cast, watched)) = &self.native_cast {
+      watched.store(self.viewers, Ordering::Relaxed);
+      if !self.viewers {
+        self.frames.send_replace(None);
+      } else if !was_viewing && self.frames.borrow().is_none() {
+        if let Some(frame) = cast.last_frame() {
+          self.frames.send_replace(Some(frame));
+        } else {
+          need_capture = true;
+        }
+      }
+    }
+    if need_capture {
+      self.capture().await;
+    }
+  }
+
   fn frame_interval(&self) -> Duration {
     if self.last_activity.elapsed() < ACTIVE_WINDOW {
       FRAME_INTERVAL_ACTIVE
@@ -918,15 +939,7 @@ impl View {
         };
         let _ = answer.send(result);
       },
-      Request::View(width, height) => {
-        self.viewers = width > 0 && height > 0;
-        if let Some((_, watched)) = &self.native_cast {
-          watched.store(self.viewers, Ordering::Relaxed);
-          if !self.viewers {
-            self.frames.send_replace(None);
-          }
-        }
-      },
+      Request::View(width, height) => self.set_view(width, height).await,
       Request::WlandActive(_) => {},
       Request::LastFrame(answer) => {
         if self.native_cast.is_none() {
